@@ -1,0 +1,26 @@
+# Logical data model
+
+|Relation|Identity, links and invariants|
+|---|---|
+|Tenant, PrincipalRole, ConfigRevision|Tenant owns role grants, region, active configuration and secret references. Revisions are immutable.|
+|Incident, Delivery|Unique tenant/source/event ID and payload digest. Delivery points to incident. Changed payload under the same key conflicts.|
+|LogEvidence|Tenant, incident, source event ID, observed time, redacted excerpt, expiry.|
+|DocumentRevision, Chunk|Source, content digest, ACL, revision and publication state. Chunks reference revision and carry span, service, text index and versioned embedding.|
+|Run, Checkpoint, Job|Run links incident, policy and model versions. Store state, step sequence and validated result. Job carries lease expiry, attempt and next eligible time.|
+|Finding, Citation|Finding belongs to run. Citation resolves a log ID or chunk revision and span. Preserve source expiry status.|
+|Proposal, Decision|Versioned canonical payload, destination, digest and expiry. Unique decision per proposal version and principal. Rejection closes version.|
+|Outbox, Receipt|Unique dispatch operation per approved version. Track pending, sending, uncertain or confirmed. Receipt holds provider reference and timestamp.|
+|AuditEvent|Ordered tenant sequence, actor, transition, object ID, digest, previous digest and timestamp.|
+|EvaluationCase, EvaluationResult|Isolated corpus version, expected evidence and action, run manifest, scores and review labels.|
+
+Use composite tenant/object foreign keys, transaction-scoped tenant context and forced row-level security. API roles cannot bypass policies or own tables. Serialize proposal decisions and outbox creation under a row lock, with a uniqueness constraint as a second guard. Fence expired worker leases with a monotonically increasing lease version. Object storage keys include tenant and revision, with narrowly scoped access. Payloads expire independently of minimal audit metadata. Record deletion of chunks, embeddings, objects and derived summaries. Backups age out on a documented schedule and restoration reapplies deletion tombstones.
+
+## Isolation and uniqueness constraints
+
+Tenant is the root. Scope every customer-bearing relation above, including grants, connector credential references, jobs, checkpoints, decisions, receipts and audit rows, by non-null tenant_id. Every parent exposes UNIQUE(tenant_id, id); every tenant-owned child references that pair. Isolate offline evaluation in a separate database with synthetic tenant partitions. Keep identity and source registration lookup behind narrow control-plane functions.
+
+Enable and FORCE RLS on all tenant tables. Apply matching USING and WITH CHECK policies to reads and mutations against the transaction tenant. Missing context denies access. After authenticating, begin a transaction and set tenant context with parameterized set_config using transaction-local scope. Commit or roll back before returning a pooled connection; establish context anew for every transaction, including workers. Treat the application setting as trusted server state: never expose arbitrary SQL or accept a caller-selected setting. Apply tenant and ACL predicates inside both full-text and vector candidate queries before ranking or LIMIT.
+
+Use a non-login schema owner and separate migration identity with temporary DDL access; exclude migration credentials from runtime. API, analysis and dispatch use separate non-owner, non-superuser roles without BYPASSRLS or schema creation. Give the claim routine a fixed search path, minimal queue-only privileges and explicit EXECUTE grants. Keep cross-tenant scheduling metadata separate from evidence.
+
+Enforce unique delivery identity (tenant, source, event_id), intake key (tenant, source, idempotency_key), initial job (tenant, incident, step, generation), decision (tenant, proposal_version_id, person_id) and operation (tenant, proposal_version_id). Both intake uniqueness checks must resolve to the same incident when both already exist. Reject collisions transactionally.

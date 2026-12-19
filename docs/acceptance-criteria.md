@@ -1,0 +1,18 @@
+# Acceptance gates
+
+|Gate|Evidence required for approval|
+|---|---|
+|Phase 0 design|Reviewer can trace A1 and B1 through contracts, state, data ownership, dispatch authorization and proposed metrics. Verify seven diagrams, remote configuration, exclusions and working tree. Record open assumptions and approval decision.|
+|R1 ingress|Concurrent duplicate requests produce one incident/job; changed payload conflicts; invalid signatures and replay outside window fail.|
+|R2–R3 evidence|Document version switch is atomic; foreign or revoked evidence is unavailable. Held-out retrieval, citation and abstention gates in evaluation protocol pass.|
+|R4 dispatch|Denied, rejected, expired, stale or incomplete decisions produce zero external writes. Multiple workers cannot enqueue two dispatches. Uncertain writes reconcile or stop.|
+|R5–R6 customer fit|A1 produces one approved comment. B1 enforces two distinct reviewers, credential renewal and region restriction. Authorized staff can trace each citation and receipt.|
+|R7 operations|Reproduce quality and latency reports, review cost and restore evidence, verify archive anchor and deletion replay. Report failures explicitly.|
+
+Phase 0 review covers design and repository setup only. Later gates require executed evidence. The owner must resolve or explicitly defer discovery assumptions, approve architecture and separately authorize implementation.
+
+## Foundational negative cases for later execution
+
+Run on real PostgreSQL under actual runtime roles. Try missing tenant context, forged tenant selector, foreign composite reference, reused pooled session after rollback, foreign source in a worker payload and foreign nearest-neighbor chunks. Require denied writes, no foreign IDs or excerpts and no cross-tenant joins. In B, link two login identities to one person and attempt both approvals. Reject self-approval under configured separation, withdrawn roles and expired decisions.
+
+Race two deliveries and two workers; kill a lease holder before and after checkpoint commit. Require one incident, one initial job and rejection of the stale epoch. Race two dispatchers, drop the external response and restart. Require one local operation, reconciliation before resend and a manual state if proof is unavailable. Exercise retry exhaustion, reasoned operator replay and region-denied model routes. Exhaust token and tenant funding reservations concurrently; observe zero calls after denial. Use the [evaluation protocol](evaluation-strategy.md) to report each evidence class separately.

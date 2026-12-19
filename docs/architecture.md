@@ -1,0 +1,132 @@
+# Architecture
+
+## System context
+
+```mermaid
+flowchart LR
+ Alert[Customer alert relay] --> Platform[DeployBridge]
+ Docs[Runbooks and logs] --> Platform
+ Lead[On-call reviewer] <--> Platform
+ Platform <--> Model[Approved model endpoint]
+ Platform --> Ticket[Customer ticket system]
+```
+
+## Modules and communication
+
+```mermaid
+flowchart TD
+ UI[Incident queue and config UI] --> API[API and authentication]
+ API --> Tenant[Tenant policy]
+ API --> Incident[Incident service]
+ API --> Approval[Approval service]
+ Incident --> DB[(PostgreSQL and job queue)]
+ Approval --> DB
+ Worker[Workflow worker] <--> DB
+ Worker --> Retrieval[Evidence retrieval]
+ Worker --> LLM[Structured model adapter]
+ Worker --> Adapter[Connector dispatcher]
+ Ingest[Ingestion worker] --> Retrieval
+ Retrieval --> DB
+ Worker --> Audit[Audit ledger]
+ Audit --> Archive[Retention-locked archive]
+ Worker --> Telemetry[Metrics and traces]
+ Eval[Offline evaluation] --> Worker
+```
+
+One codebase and release artifact. API modules call domain services in-process. The API commits domain state and jobs atomically. Workers lease jobs with expiry and checkpoint each transition. Ingestion owns parsing, provenance and publication. Retrieval owns lexical/vector ranking and access filters. The model adapter accepts redacted context and returns schema-validated proposals. Only the dispatcher holds scoped write credentials. Approval owns policy checks independently of model output. Evaluation runs isolated fixtures with a recording adapter.
+
+## Investigation lifecycle
+
+```mermaid
+sequenceDiagram
+ participant C as Alert relay
+ participant A as API
+ participant D as Database
+ participant W as Worker
+ participant H as Reviewer
+ participant T as Ticket connector
+ C->>A: Signed event
+ A->>D: Tenant-scoped incident and job transaction
+ A-->>C: 202 with incident reference
+ W->>D: Lease and load evidence
+ W->>W: Retrieve, analyze, validate citations
+ W->>D: Save summary and versioned proposal
+ H->>A: Approve exact proposal
+ A->>D: Record decision and enqueue when quorum reached
+ W->>D: Recheck policy, version and expiry
+ W->>T: Submit authorized mutation
+ T-->>W: External receipt
+ W->>D: Store receipt, audit event and terminal state
+```
+
+## Evidence lifecycle
+
+```mermaid
+flowchart LR
+ Upload --> Quarantine --> Parse --> Redact --> Chunk
+ Chunk --> Embed --> Stage --> Publish
+ Query --> Filter[Tenant and ACL filters]
+ Filter --> Lexical
+ Filter --> Vector
+ Lexical --> Fuse
+ Vector --> Fuse
+ Publish --> Vector
+ Publish --> Lexical
+ Fuse --> Cite[Revision and span citations]
+```
+
+Chunk by heading and token budget with overlap at long sections. Preserve stable document revision, paragraph offsets, source ACL and service tags. Publish a revision only after all chunks and embeddings succeed. Pin embedding version per index. Fuse lexical and vector ranks using reciprocal rank fusion, then pass bounded results to the model. Resolve every cited span under the reader's current permissions.
+
+## Execution and approval
+
+```mermaid
+stateDiagram-v2
+ [*] --> Collect
+ Collect --> Analyze
+ Analyze --> NeedsEvidence: insufficient support
+ Analyze --> Review: validated proposal
+ Review --> Closed: rejection
+ Review --> Dispatch: authorized quorum
+ Dispatch --> Reconcile: ambiguous result
+ Dispatch --> Done: receipt
+ Reconcile --> Done: confirmed
+ Reconcile --> Manual: unresolved
+```
+
+Provider outage triggers bounded backoff within budget, then manual triage. Invalid model output permits one constrained regeneration, then manual review. Expired inbound credentials fail authentication. Expired outbound OAuth credentials permit one renewal, then suspend and alert the admin. Duplicate ingress returns the original incident. Denied reads disclose no foreign evidence. Rejected or expired proposals cannot dispatch. Edits require fresh approvals. Resume interrupted work from the last durable transition. For external timeouts reconcile using a provider idempotency key or a searchable operation marker. If neither proves the outcome, hold for human reconciliation. Apply capped jittered retries to safe transient calls, respect Retry-After and enforce tenant concurrency and timeout budgets.
+
+## Onboarding
+
+```mermaid
+flowchart LR
+ Discover --> Region --> Identity --> Secrets[Register secret references]
+ Secrets --> Map[Map sources and action policy] --> DryRun[Read-only fixture replay]
+ DryRun --> Review[Owner and security sign-off] --> Enable
+```
+
+Version configuration and validate changes before activation. Store credential references separately. Pin runs to a config version and apply current revocations at read and dispatch time. Admin UI previews mappings and approval requirements.
+
+## Deployment
+
+```mermaid
+flowchart TD
+ Browser --> TLS[Regional HTTPS ingress]
+ TLS --> API[Private API task]
+ API --> PG[(Private PostgreSQL with pgvector)]
+ Worker[Private worker task] --> PG
+ Worker --> S3[Regional object storage]
+ Worker --> Egress[Allowlisted provider and connector egress]
+ Worker --> SM[Secrets Manager]
+ API --> Obs[Redacted telemetry]
+ Worker --> Obs
+```
+
+Compose provides local API, worker and PostgreSQL. Proposed AWS topology uses ECS Fargate, RDS and S3 with separate task roles, encrypted backups and private database access. Separate dispatcher identity from read-only analysis workers. Use a separate regional stack for B. Scale workers by queue age, bound per-tenant concurrency and connection pools, then profile SQL/vector selectivity before partitioning. Observe API rate/errors/duration, queue age, step spans, model tokens and connector outcomes. Tie traces to pseudonymous run IDs. Emit outcome counters after durable transitions.
+
+## Durable processing contract
+
+Use PostgreSQL jobs in the incident database. Commit delivery, incident, run and initial ready job together; a rollback exposes none of them. A short claim transaction selects eligible rows by next eligible time and ID using FOR UPDATE SKIP LOCKED, sets leased, increments attempt and epoch, records owner and deadline, then commits. Perform network work outside that transaction. Proposed lease is 60 seconds with renewal every 20 seconds. Every completion and renewal compares owner, epoch and unexpired deadline. Expired owners cannot commit results.
+
+Allowed job transitions are ready or due retry_wait to leased; leased to succeeded, retry_wait or failed. On lease expiry the reaper fences the old owner and schedules retry_wait or failed. For an uncertain dispatch it schedules reconciliation instead of resending. Waiting for evidence or approval is durable domain state with no leased job. A valid new decision or evidence event enqueues the next step. Use at most five job attempts with jittered exponential delay starting at two seconds, capped at five minutes; respect longer provider Retry-After or suspend when the deadline expires. Permanent errors fail immediately. Keep sanitized cause and attempt history, alert the duty queue and expose failed status.
+
+Under the same database transaction as a successful step, advance the domain version, store the corresponding graph checkpoint and enqueue the next job. Require an adapter that participates in that transaction or reconstruct graph state from committed domain transitions; reject independent checkpoint commits as a source of authority. Domain state owns approvals and operations. A restart loads the last committed version and ignores stale completions. Authorized operators may reprocess a failed read/analysis step with a reason and a new generation linked to its predecessor. Reprocessing never clears an uncertain operation or reuses approval for a changed proposal.

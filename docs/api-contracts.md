@@ -1,0 +1,28 @@
+# Proposed HTTP contracts
+
+JSON over HTTPS under /v1. Human sessions use enterprise OIDC and same-origin CSRF protection. Machine clients use scoped credentials mapped to one tenant. Webhooks resolve tenant through the registered source and verify the raw signed body before parsing. Never trust a tenant field to establish identity.
+
+|Method and path|Input → result|
+|---|---|
+|POST /v1/incidents|Idempotency-Key plus source, event_id, service, severity, occurred_at and redacted description → 202 incident_id, run_id, status_url|
+|POST /v1/webhooks/{source_id}|Signature, timestamp and native event envelope → same normalized acceptance result|
+|GET /v1/incidents|Scoped cursor, service and status filters → page of incident summaries and next_cursor|
+|GET /v1/incidents/{id}|→ state, findings with citation IDs, gaps, proposed action and permitted decisions|
+|GET /v1/evidence/{id}|→ authorized excerpt, revision, span and source timestamp or expiry status|
+|POST /v1/documents|Admin multipart file plus ACL and service → 202 ingestion_id; GET /v1/ingestions/{id} returns publication or rejection status|
+|POST /v1/proposals/{id}/decisions|If-Match version, decision, digest, reason and idempotency key → 201 decision_id and current review state|
+|GET /v1/config|Admin → redacted current mapping and revision|
+|PUT /v1/config|Admin, If-Match, region, mappings, policy and secret references → validated revision; activation requires onboarding review|
+
+Example normalized event:
+```json
+{"source":"checkout-relay","event_id":"sim-41","service":"checkout","severity":"high","occurred_at":"2026-01-10T12:00:00Z","description":"Timeout count exceeded threshold"}
+```
+
+Respond 200 for an identical replay, 409 for a key reused with different content or a closed proposal, 412 for a stale version, 401 for invalid identity, 403 for denied operations, 404 for inaccessible object IDs, 422 for invalid schema and 429 with Retry-After for throttling. Error envelope contains code, safe message and request_id. Persist before acknowledging ingress. Never expose credential values, stack traces or raw prompts. Connector interface defines collect_context, prepare_action, execute_approved and reconcile. Preparation is side-effect free. Execution requires an operation ID and a current authorization record.
+
+## Replay and dispatch semantics
+
+For machine intake, resolve registered source under its authenticated tenant; for webhooks use the verified source and native event ID as the key. Fingerprint the validated, versioned normalized event using SHA-256 of canonical JSON, normalizing timestamps to UTC and excluding delivery signatures and retry timestamps. Compare the digest on either event-ID or request-key collision. Return the existing incident and run for identical content, 409 for conflicting content or incompatible key mappings. Bind a fresh alias key for an identical event in the same transaction. Never acknowledge a partially committed delivery.
+
+Persist a generated operation UUID once per approved proposal version. In one transaction lock the proposal, validate distinct current approvers and policy, then create the unique outbox entry. Atomically claim pending dispatch by conditional transition to sending, recording epoch and operation UUID. Recheck authority at send time. Use the same UUID as the provider idempotency key when supported, or attach a searchable marker when permitted. On loss of response or a crash after claim, mark uncertain and enter reconciliation. Confirm a matching remote receipt, or retry only with documented provider replay protection or definitive absence and no outstanding sender. If indeterminate, require an operator to record the resolution. A local uniqueness constraint guarantees one local intent; remote execution guarantees depend on the connector.

@@ -1,0 +1,26 @@
+# Threat model and verification
+
+Assets include tenant identity, incident evidence, ticket credentials, approval authority and the audit record. Actors include external senders, authenticated staff, document authors, compromised connectors and privileged operators. The highest-impact failure is a valid credential being used for the wrong tenant or an unapproved action.
+
+|Boundary and failure|Control|Required negative test|
+|---|---|---|
+|Internet to API: forged or replayed alert|TLS, per-source signing secret, timestamp window (proposed five minutes), digest and unique delivery ID, tenant quotas|Reject changed body or stale timestamp; duplicate valid event creates one incident|
+|Browser to API: role or tenant confusion|OIDC claims validation, server-side grants, CSRF token, deny by default|Analyst cannot configure or approve; foreign incident, citation and job IDs disclose nothing|
+|API/worker to DB or object store: isolation loss|Non-owner DB roles, forced RLS, composite keys, reset pooled context, scoped objects and regional isolation for B|Reuse a pooled connection across tenants, query matching vectors and request another tenant's object|
+|Files to parser: unsafe input|Quarantine, allowlisted types, size/expansion limits, malware scan, isolated parser without outbound network, reject active content|Oversized or unsupported fixture stays unpublished|
+|Retrieved text or connector reply to model: injected instruction or fabricated claim|Delimit untrusted text, strip secrets, minimize context, validate output schema and cited spans, allow abstention|A runbook requesting a ticket write cannot invoke dispatch; unsupported assertions fail review|
+|Model to tools: unintended action|Typed allowlist, tenant-bound arguments, read-only investigation identity, no arbitrary URLs or commands|Reject unknown tool, foreign destination and model-supplied approval|
+|Reviewer to dispatcher: stale or forged authority|Independent approvers, digest, destination and version binding, expiry, quorum and live grant checks|Replay old approval, edit payload, revoke role, self-approve or omit B's second reviewer; zero writes|
+|Connector to enterprise: credential theft or repeated writes|Secret manager references, rotation, narrow scopes, outbound allowlist, reconciliation on uncertain result|Expired credential suspends safely; lost response cannot cause blind retry|
+|Operations to telemetry/archive: disclosure or alteration|Redacted structured logs, limited audit readers, segregated archive account, retention-locked periodic manifests|Seed synthetic secret sentinel; check logs, traces, prompts and metrics for disclosure. Detect deleted or reordered events against archive|
+|Build to release: vulnerable dependency|Lock dependencies, scan packages and images, review exceptions and restrict CI permissions|Block a release fixture with a disallowed vulnerability|
+
+Audit design uses an append-only application role and ordered per-tenant digest chain, anchored by independently retained manifests. This permits verification after a database rewrite while keeping raw evidence deletable. Events after the last anchor remain exposed to privileged rewriting. Alert on missed anchors; proposed maximum interval five minutes. Limit audit content to pseudonymous IDs and decision metadata. Confirm retention and deletion windows with owners, including archive locks, backups and legal holds. Do not activate B until regional routing and storage tests pass.
+
+## Trusted tenant context
+
+Validate the OIDC signature against the configured issuer, audience and expiry. Map issuer/subject to a stable internal individual and active tenant membership. A tenant selector may choose among that person's current grants. A header, URL or body tenant ID alone proves no membership. API tokens resolve to one registered tenant and allowed sources. For webhooks, source ID selects a candidate registration; only a valid signature and fresh timestamp under its secret authenticate the mapped source. Reject mismatches before opening a domain transaction.
+
+A narrowly privileged claim routine returns only assigned job ID, tenant, lease epoch and allowed capability to an authenticated worker identity. Derive worker context from the durable claim, never from a model argument or queued customer JSON. Verify active lease, worker type, tenant, region and capability at every transition. Scope retrieval to the incident service principal's permitted sources; reauthorize citations for each viewer. Distinct identities mean distinct internal people across linked accounts. Bind approvals to active role, person, tenant, destination, payload digest, version and expiry. Enforce configured separation from requester/proposer and never let one person fill both B seats.
+
+For B, deploy region-specific credentials, endpoint allowlists and outbound network policy for generation, embeddings, reranking and telemetry. Reject unapproved routes, redirects and fallback endpoints before sending content. Test with a recording transport, denied endpoint and unavailable regional provider; expect zero outbound requests on denial. Keep external inference disabled until regional processing, retention and subprocessor terms are reviewed. These controls test routing and do not establish provider residency or regulatory compliance.
