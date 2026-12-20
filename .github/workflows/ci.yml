@@ -1,0 +1,42 @@
+name: foundations
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python -m pip install uv==0.14.0
+      - run: uv lock --check --python 3.12
+      - run: uv sync --frozen --python 3.12
+      - run: uv run --frozen pytest tests/test_unit.py
+  postgres:
+    runs-on: ubuntu-24.04
+    env:
+      DB_NAME: bridge_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python -m pip install uv==0.14.0
+      - run: uv lock --check --python 3.12
+      - run: uv sync --frozen --python 3.12
+      - run: uv run --frozen ruff format --check .
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen mypy
+      - run: uv build --wheel
+      - run: uv run --isolated --no-project --python 3.12 --with dist/*.whl python -c "import deploybridge.api, deploybridge.worker"
+      - run: uv run --frozen pip-audit --skip-editable
+      - run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 git /repo --redact
+      - run: python scripts/local_env.py
+      - run: docker compose build api
+      - run: docker compose up --wait db
+      - run: docker compose run --rm init
+      - run: docker compose run --rm --no-deps test alembic downgrade base
+      - run: docker compose run --rm --no-deps test alembic upgrade 0001
+      - run: docker compose run --rm --no-deps test python scripts/setup.py seed
+      - run: docker compose run --rm init
+      - run: docker compose run --rm --no-deps test
+      - run: docker compose up -d api worker
+      - run: python scripts/demo.py
+      - run: docker compose restart api worker db
+      - run: python scripts/demo.py --verify
