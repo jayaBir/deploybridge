@@ -1,0 +1,72 @@
+"""Provision runtime logins and synthetic identities in a local development database."""
+
+import hashlib
+import os
+import sys
+
+from psycopg import sql
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+
+from deploybridge.config import engine
+
+
+def main():
+    if os.environ["APP_ENV"] not in ("development", "test"):
+        raise SystemExit("Local bootstrap requires development or test mode")
+    with engine("MIGRATION_URL").begin() as db:
+        if sys.argv[1] == "roles":
+            if not db.scalar(text("select 1 from pg_roles where rolname='db_queue'")):
+                db.execute(text("create role db_queue nologin nosuperuser nobypassrls"))
+            for name, setting in [("db_api", "API_URL"), ("db_worker", "WORKER_URL")]:
+                if not db.scalar(
+                    text("select 1 from pg_roles where rolname=:n"), dict(n=name)
+                ):
+                    raw = db.connection.driver_connection
+                    raw.execute(
+                        sql.SQL(
+                            "CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD {}"
+                        ).format(
+                            sql.Identifier(name),
+                            sql.Literal(make_url(os.environ[setting]).password),
+                        )
+                    )
+            return
+        for code, name in [("A", "Meadowline Retail"), ("B", "Alder Quay Logistics")]:
+            tenant = db.scalar(
+                text(
+                    "insert into bridge.tenants(name) values(:n) on conflict(name) do update set name=excluded.name returning id"
+                ),
+                dict(n=name),
+            )
+            for role in ["reader", "source"]:
+                principal = db.scalar(
+                    text(
+                        "insert into bridge.principals(name) values(:n) on conflict(name) do update set name=excluded.name returning id"
+                    ),
+                    dict(n=f"{code}/{role}"),
+                )
+                token = os.environ[f"TOKEN_{code}_{role.upper()}"]
+                if len(token) < 32:
+                    raise SystemExit("Development token too short")
+                db.execute(
+                    text("""insert into bridge.memberships values(:t,:p,:r,:h) on conflict(tenant,principal)
+                    do update set token_hash=excluded.token_hash"""),
+                    dict(
+                        t=tenant,
+                        p=principal,
+                        r=role,
+                        h=hashlib.sha256(token.encode()).hexdigest(),
+                    ),
+                )
+                if role == "source":
+                    db.execute(
+                        text(
+                            "insert into bridge.sources values(:t,'relay',:p) on conflict do nothing"
+                        ),
+                        dict(t=tenant, p=principal),
+                    )
+
+
+if __name__ == "__main__":
+    main()

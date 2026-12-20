@@ -1,0 +1,175 @@
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
+from typing import Annotated, Any
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from deploybridge.config import engine
+from deploybridge.intake import Problem, accept
+from deploybridge.models import Accepted, Event, Incident, Job, Page
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    engine("API_URL")
+    yield
+
+
+app = FastAPI(title="DeployBridge", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def correlate(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    request.state.id = uuid4()
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = str(request.state.id)
+    logging.getLogger("uvicorn.error").info(
+        json.dumps(
+            dict(
+                event="request",
+                request_id=str(request.state.id),
+                status=response.status_code,
+            )
+        )
+    )
+    return response
+
+
+def error(request: Request, status: int, code: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content=dict(
+            code=code, message=code.replace("_", " "), request_id=str(request.state.id)
+        ),
+    )
+
+
+@app.exception_handler(Problem)
+async def problem(request: Request, exc: Problem) -> JSONResponse:
+    return error(request, exc.status, exc.code)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+    return error(request, 422, "invalid_request")
+
+
+@app.exception_handler(SQLAlchemyError)
+async def unavailable(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+    return error(request, 503, "database_unavailable")
+
+
+def session(
+    request: Request,
+    credential: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+    ],
+) -> Iterator[Connection]:
+    if not credential or len(credential.credentials) > 256:
+        raise Problem(401, "invalid_credentials")
+    with engine("API_URL").begin() as db:
+        db.execute(
+            text("select set_config('bridge.token',:token,true)"),
+            {"token": credential.credentials},
+        )
+        identity = (
+            db.execute(text("select * from bridge.identity()")).mappings().one_or_none()
+        )
+        if identity is None:
+            raise Problem(401, "invalid_credentials")
+        if "x-tenant-id" in request.headers and request.headers["x-tenant-id"] != str(
+            identity["tenant"]
+        ):
+            raise Problem(403, "tenant_mismatch")
+        request.state.identity = identity
+        yield db
+
+
+DB = Annotated[Connection, Depends(session, scope="function")]
+
+
+@app.get("/live")
+def live() -> dict[str, bool]:
+    return {"live": True}
+
+
+@app.get("/ready")
+def ready() -> dict[str, bool]:
+    with engine("API_URL").connect() as db:
+        db.execute(text("select id from bridge.jobs limit 0"))
+    return {"ready": True}
+
+
+@app.post("/v1/incidents", status_code=202)
+def submit(
+    request: Request,
+    response: Response,
+    event: Event,
+    db: DB,
+    idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+) -> Accepted:
+    identity = request.state.identity
+    if identity.role != "source" or identity.source != event.source:
+        raise Problem(403, "source_denied")
+    result, replay = accept(
+        db, identity.tenant, event, idempotency_key, request.state.id
+    )
+    response.status_code = 200 if replay else 202
+    return result
+
+
+def fetch(db: Connection, sql: str, key: UUID) -> Any:
+    row = db.execute(text(sql), dict(id=key)).mappings().one_or_none()
+    if row is None:
+        raise Problem(404, "not_found")
+    return row
+
+
+@app.get("/v1/incidents/{incident_id}")
+def incident(incident_id: UUID, db: DB) -> Incident:
+    return Incident.model_validate(
+        fetch(
+            db,
+            "select id,payload,created from bridge.incidents where id=:id",
+            incident_id,
+        )
+    )
+
+
+@app.get("/v1/incidents")
+def incidents(
+    db: DB, limit: Annotated[int, Query(ge=1, le=100)] = 25, cursor: UUID | None = None
+) -> Page:
+    rows = (
+        db.execute(
+            text("""select id,payload,created from bridge.incidents where
+        cast(:cursor as uuid) is null or id>cast(:cursor as uuid) order by id limit :n"""),
+            dict(cursor=cursor, n=limit + 1),
+        )
+        .mappings()
+        .all()
+    )
+    items = [Incident.model_validate(row) for row in rows[:limit]]
+    return Page(items=items, next_cursor=items[-1].id if len(rows) > limit else None)
+
+
+@app.get("/v1/jobs/{job_id}")
+def job(job_id: UUID, db: DB) -> Job:
+    return Job.model_validate(
+        fetch(
+            db,
+            "select id,incident,state,attempt,result from bridge.jobs where id=:id",
+            job_id,
+        )
+    )

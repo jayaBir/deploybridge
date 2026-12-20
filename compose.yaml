@@ -1,0 +1,64 @@
+name: deploybridge
+x-app: &app
+  build: .
+  image: deploybridge-foundations:local
+x-env: &env
+  APP_ENV: ${APP_ENV:?}
+  MIGRATION_URL: postgresql+psycopg://postgres:${ADMIN_PASSWORD:?}@db/${DB_NAME:-bridge}
+  API_URL: postgresql+psycopg://db_api:${API_PASSWORD:?}@db/${DB_NAME:-bridge}
+  WORKER_URL: postgresql+psycopg://db_worker:${WORKER_PASSWORD:?}@db/${DB_NAME:-bridge}
+  TOKEN_A_SOURCE: ${TOKEN_A_SOURCE:?}
+  TOKEN_B_SOURCE: ${TOKEN_B_SOURCE:?}
+  TOKEN_A_READER: ${TOKEN_A_READER:?}
+  TOKEN_B_READER: ${TOKEN_B_READER:?}
+services:
+  db:
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    environment:
+      POSTGRES_PASSWORD: ${ADMIN_PASSWORD:?}
+      POSTGRES_DB: ${DB_NAME:-bridge}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -d ${DB_NAME:-bridge}"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  init:
+    <<: *app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *env
+    command: ["sh","-ec","python scripts/setup.py roles && alembic upgrade head && python scripts/setup.py seed"]
+  api:
+    <<: *app
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:?}
+      API_URL: postgresql+psycopg://db_api:${API_PASSWORD:?}@db/${DB_NAME:-bridge}
+    ports:
+      - "127.0.0.1:8000:8000"
+  worker:
+    <<: *app
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:?}
+      WORKER_URL: postgresql+psycopg://db_worker:${WORKER_PASSWORD:?}@db/${DB_NAME:-bridge}
+    command: ["python","-m","deploybridge.worker"]
+  test:
+    <<: *app
+    profiles: ["test"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      <<: *env
+      APP_ENV: test
+    command: ["pytest","-q"]
+volumes:
+  pgdata:

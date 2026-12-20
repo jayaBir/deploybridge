@@ -1,0 +1,9 @@
+.git
+.tools
+.venv
+.env
+.env.*
+*.log
+__pycache__
+.*_cache
+artifacts
