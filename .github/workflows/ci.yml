@@ -32,6 +32,8 @@ jobs:
       - run: docker compose up --wait db
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test alembic downgrade base
+      - run: docker compose run --rm --no-deps test alembic upgrade 0001
+      - run: docker compose run --rm --no-deps test python scripts/setup.py seed
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test
       - run: docker compose up -d api worker

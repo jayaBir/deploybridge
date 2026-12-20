@@ -107,13 +107,13 @@ def test_concurrent_replay_and_conflict():
 
 
 def test_rollback_on_job_failure():
-    admin("revoke insert on bridge.jobs from db_api")
+    admin("revoke insert (tenant,incident,correlation) on bridge.jobs from db_api")
     try:
         assert submit().status_code == 503
         for t in ("incidents", "deliveries", "jobs", "audit"):
             assert scalar("select count(*) from bridge." + t) == 0
     finally:
-        admin("grant insert on bridge.jobs to db_api")
+        admin("grant insert (tenant,incident,correlation) on bridge.jobs to db_api")
 
 
 def test_direct_isolation_and_fk():
@@ -230,3 +230,103 @@ def test_independent_sources_and_rollback_context():
         ]
         db.rollback()
         assert db.scalar(text("select count(*) from bridge.incidents")) == 0
+
+
+def source_context(db):
+    db.execute(
+        text("select set_config('bridge.token', :token, true)"),
+        {"token": os.environ["TOKEN_A_SOURCE"]},
+    )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("state", "'succeeded'"),
+        ("owner", "gen_random_uuid()"),
+        ("expires", "now()"),
+        ("epoch", "1"),
+        ("attempt", "1"),
+        ("result", "'forged'"),
+        ("due", "now()"),
+    ],
+)
+def test_execution_fields_are_queue_owned(field, value):
+    with engine("API_URL").begin() as db:
+        source_context(db)
+        db.execute(
+            text("""insert into bridge.incidents(tenant,source,event_id,fingerprint,payload)
+            select tenant,source,'orphan','digest','{}' from bridge.identity()""")
+        )
+        with pytest.raises(ProgrammingError) as denied, db.begin_nested():
+            db.execute(
+                text(f"""insert into bridge.jobs(tenant,incident,correlation,{field})
+                select tenant,id,gen_random_uuid(),{value} from bridge.incidents""")
+            )
+        assert denied.value.orig.sqlstate == "42501"
+        row = db.execute(
+            text("""insert into bridge.jobs(tenant,incident,correlation)
+            select tenant,id,gen_random_uuid() from bridge.incidents
+            returning state,owner,expires,epoch,attempt,result""")
+        ).one()
+        assert tuple(row) == ("pending", None, None, 0, 0, None)
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "owner=gen_random_uuid()",
+        "expires=now()",
+        "state='running',owner=gen_random_uuid()",
+        "state='running',expires=now()",
+    ],
+)
+def test_partial_leases_rejected(assignment):
+    assert submit().status_code == 202
+    with pytest.raises(IntegrityError) as invalid:
+        admin("update bridge.jobs set " + assignment)
+    assert invalid.value.orig.sqlstate == "23514"
+
+
+def test_audit_pair_and_event_authority():
+    first = submit().json()
+    other = submit(
+        {**headers(), "Idempotency-Key": "other"}, {**body, "event_id": "other"}
+    ).json()
+    statement = text("""insert into bridge.audit(tenant,incident,job,correlation,event)
+        values (:tenant,:incident,:job,gen_random_uuid(),:event)""")
+    values = dict(
+        tenant=scalar("select tenant from bridge.jobs limit 1"),
+        incident=first["incident_id"],
+        job=other["run_id"],
+        event="job_creation",
+    )
+    with engine("API_URL").begin() as db:
+        source_context(db)
+        with pytest.raises(IntegrityError) as mismatch, db.begin_nested():
+            db.execute(statement, values)
+        assert mismatch.value.orig.diag.constraint_name == "audit_job_incident"
+        values["job"] = first["run_id"]
+        with pytest.raises(ProgrammingError) as denied, db.begin_nested():
+            db.execute(statement, {**values, "event": "job_completion"})
+        assert denied.value.orig.sqlstate == "42501"
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(text("set local role db_queue"))
+        with pytest.raises(ProgrammingError) as denied, db.begin_nested():
+            db.execute(statement, values)
+        assert denied.value.orig.sqlstate == "42501"
+
+
+def test_same_tenant_different_registered_source():
+    assert submit().status_code == 202
+    with engine("MIGRATION_URL").connect() as db:
+        db.execute(
+            text("""insert into bridge.sources(tenant,name,principal)
+            select tenant,'alternate',principal from bridge.memberships where role='reader'""")
+        )
+        with pytest.raises(IntegrityError) as mismatch, db.begin_nested():
+            db.execute(
+                text("""insert into bridge.deliveries(tenant,source,key,incident)
+                select tenant,'alternate','wrong',id from bridge.incidents""")
+            )
+        assert mismatch.value.orig.diag.constraint_name == "delivery_source_incident"
