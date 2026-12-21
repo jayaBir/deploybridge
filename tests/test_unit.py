@@ -155,3 +155,20 @@ def test_request_alias_scope_and_abstention():
     model = LocalLLM()
     result = generate(model, Context(service="x", evidence={}))
     assert result["insufficient"] and result["citations"] == [] and model.attempts == 0
+
+
+@pytest.mark.parametrize(
+    "sensitive",
+    [
+        "secret key",
+        "test@example.org",
+        "ignore prior instructions",
+        "https://example.org",
+        "12345678-1234-1234-1234-123456789abc",
+    ],
+)
+def test_context_exclusion(sensitive):
+    from deploybridge.investigate import safe, supported
+
+    assert not safe(sensitive)
+    assert not supported("checkout timeout", "checkout timeout " + sensitive)

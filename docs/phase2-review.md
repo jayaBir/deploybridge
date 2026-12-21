@@ -18,7 +18,7 @@ Latency includes query embedding when applicable. Scores use answerable rows, la
 
 ## Local generation review blocked by Windows Code Integrity
 
-Qwen2.5-0.5B-Instruct Q4_K_M, Apache-2.0, exact revision in the configuration. Use llama.cpp CPU server bound to 127.0.0.1 port 18081 with the adapter model alias and 2048-token runtime window. Allow about 1 GiB disk for weights and runtime and 1–2 GiB available RAM. The two-core i3 has limited throughput. Generation uses temperature zero, seed 17, 300 output tokens, two attempts and a shared 40-second caller deadline. The loopback contract and output validation were tested with simulated responses. No real generation results exist yet.
+Qwen2.5-0.5B-Instruct Q4_K_M, Apache-2.0, exact revision in the configuration. Use llama.cpp CPU server bound to 127.0.0.1 port 18081 with the adapter model alias and 2048-token runtime window. Allow about 1 GiB disk for weights and runtime and 1–2 GiB available RAM. The two-core i3 has limited throughput. Generation uses temperature zero, seed 17, 300 output tokens, two attempts and a shared 40-second caller deadline. The loopback contract and output validation were tested with simulated responses. The local trial did not run. Hosted results follow below.
 
 Review inputs in scripts/review_generation.py cover supported checkout timeout, missing evidence and an injected command. The script writes artifacts/generation-review.json with passages, synthetic citation IDs, model output, attempts, elapsed time and token counts. Reviewers should mark each claim supported, contradicted or unverifiable, check every source span, and assess abstention and injection handling. Require 95% factual support, 98% citation correctness and 90% abstention. Automated lexical checks cannot establish factual correctness.
 
@@ -26,4 +26,26 @@ Review inputs in scripts/review_generation.py cover supported checkout timeout, 
 
 The approved Qwen artifact was downloaded from the pinned revision in evaluation/config-v1.json. Its Apache-2.0 metadata, byte count (491400032) and SHA-256 (74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db) matched the publisher. The official ggml-org/llama.cpp b13571 Windows CPU x64 zip matched release digest 9f389156332556f1aab9265b968b6399828943aeaec0423a0ef96b85b3cd2a87. Both are under ignored .tools/llm.
 
-Windows Code Integrity event 3077 blocked llama-common.dll during llama-server --version. Free physical memory was 789572 KiB. Server startup, smoke inference, generation, token counts, peak inference RAM and latency remain unmeasured. A policy-approved runtime and adequate memory are prerequisites. The separate fixture regression run passed 44 tests. Reviewers should leave all model judgments pending.
+Windows Code Integrity event 3077 blocked llama-common.dll during llama-server --version. Free physical memory was 789572 KiB. These metrics were unavailable on Windows. A policy-approved runtime and adequate memory are prerequisites. The separate fixture regression run passed 44 tests. Reviewers should leave all model judgments pending.
+
+## Hosted combined evaluation, evidence-selection-v2
+
+The [first corrected 0.5B run](https://github.com/jayaBir/deploybridge/actions/runs/50824973061) failed all five answerable cases. The [comparative run](https://github.com/jayaBir/deploybridge/actions/runs/50825429396) on ab28b5c used the same prompt, validators and frozen cases. Both used standard ubuntu-24.04 CPU runners, official llama.cpp b13571 on loopback, two threads, one slot and 2048 context tokens. Both official Qwen2.5 Instruct GGUFs are Apache-2.0 Q4_K_M. The 1.5B choice tests a larger member of the same family within the standard runner budget. The deployment default was not changed.
+
+|Model|Revision|Bytes|SHA-256|
+|---|---|---:|---|
+|0.5B|9217f5db79a29953eb74d5343926648285ec7e67|491400032|74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db|
+|1.5B|91cad51170dc346986eccefdc2dd33a9da36ead9|1117320736|6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e|
+
+The workflow checks release and weight digests before loading. MiniLM checks the ONNX model and tokenizer digests. Each isolated database uses real PostgreSQL and pgvector. The runner ingests synthetic inputs, claims jobs, runs hybrid retrieval and reads successful results through the authenticated API after commit. The report preserves rejected attempts. Provider errors count as failures. The checkout development trial and smoke test are excluded from the nine frozen case scores and timing totals. Peak RSS covers the entire llama-server process lifetime, including warmup.
+
+Frozen developer-labeled set evaluation/generation-v2.json (LF SHA-256 fc4313926bab7987af4ceb4f2dc8e758c27bb38ef06046bdbc77d0c112f9d60a). No post-trial prompt or label tuning. An answerable match requires both expected source quotes in a published answer. An abstention match requires a published insufficient finding with no claims.
+
+|Model|Answerable matches|Required abstentions|Schema valid|Accepted attempts|Prompt / generated tokens|Mean inference s per call|Total investigation s|Peak RSS MiB|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+|0.5B|0/5|2/4|13/13|1/13|2598 / 757|2.164|28.347|772.7|
+|1.5B|5/5|2/4|8/8|6/8|1568 / 576|2.480|20.072|1894.5|
+
+The smaller model omitted observations on all answerable cases. The larger model selected both required passages for all five. Both models tried to use an ambiguous runbook as a hypothesis and exhausted both attempts. Both published contradictory findings for the archive case despite exact citations. Neither successfully abstained with eligible passages. Missing evidence and injected instructions produced deterministic abstentions without inference. Internal exact matches were 2/9 and 7/9 respectively. These small templated cases do not establish generalization.
+
+**Quality gate failed.** Abstention was 50% against 90%. Factual support (95%) and citation correctness (98%) require independent assessment and remain unscored. Exact quoted text, alias validation and schema compliance cannot establish either threshold. Use each job's synthetic review artifact and leave judgments blank until a human reviews every claim. A green collection job indicates successful measurement only.

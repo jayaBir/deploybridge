@@ -59,6 +59,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: synthetic-qwen-review-${{ matrix.trial }}
-          path: artifacts/qwen.json
+          path: |
+            artifacts/qwen.json
+            artifacts/worksheet.md
           if-no-files-found: error
           retention-days: 7

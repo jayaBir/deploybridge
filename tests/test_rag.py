@@ -254,7 +254,8 @@ def test_log_scope_and_historical_identity():
         )
 
 
-def test_subset_and_exact_set(monkeypatch):
+@pytest.mark.parametrize("fault", ["substitution", "quote"])
+def test_subset_and_exact_set(monkeypatch, fault):
     from sqlalchemy.exc import IntegrityError
 
     from deploybridge.investigate import scope
@@ -277,14 +278,17 @@ def test_subset_and_exact_set(monkeypatch):
             assert len(ids) == 2
             db.execute(
                 text("""insert into bridge.findings select tenant,id,
-              jsonb_build_object('citations',jsonb_build_array(cast(:a as uuid))) from bridge.context()"""),
-                dict(a=ids[0]),
+              jsonb_build_object('citations',jsonb_build_array(cast(:a as uuid)),
+                'claims',jsonb_build_array(jsonb_build_object('citation',cast(:a as uuid),
+                  'quote',(select body from bridge.chunks where id=:a) || cast(:suffix as text))))
+                from bridge.context()"""),
+                dict(a=ids[0], suffix=" forged" if fault == "quote" else ""),
             )
             db.execute(
                 text(
                     "insert into bridge.citations select tenant,id,:b from bridge.context()"
                 ),
-                dict(b=ids[1]),
+                dict(b=ids[1] if fault == "substitution" else ids[0]),
             )
     model = LocalLLM()
     monkeypatch.setattr(
@@ -299,6 +303,22 @@ def test_subset_and_exact_set(monkeypatch):
     data = client.get(path, headers=auth()).json()
     assert data["citations"] == [data["claims"][0]["citation"]]
     assert data["claims"][0]["kind"] == "observation" and not data["probable_causes"]
+    # Simulate a legacy same-count substitution in an uncommitted admin transaction.
+    # Reader RLS must hide it even before the deferred constraint is evaluated.
+    with engine("MIGRATION_URL").connect() as db:
+        db.execute(
+            text(
+                "update bridge.findings set data=jsonb_set(data,'{citations}',jsonb_build_array(gen_random_uuid()))"
+            )
+        )
+        db.execute(text("set local role db_api"))
+        db.execute(
+            text("select set_config('bridge.token',:token,true)"),
+            dict(token=os.environ["TOKEN_A_READER"]),
+        )
+        assert db.scalar(text("select count(*) from bridge.citations")) == 1
+        assert db.scalar(text("select count(*) from bridge.findings")) == 0
+        db.rollback()
     upload(content="checkout timeout unrelated change")
     assert client.get(path, headers=auth()).status_code == 200
     upload(

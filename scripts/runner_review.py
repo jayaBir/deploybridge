@@ -43,6 +43,55 @@ class Recorder(LocalLLM):
         return super().generate(context)
 
 
+def worksheet(report):
+    rows = [
+        "# Synthetic incident review",
+        report["model"],
+        "Reviewer ______   Date ______   Independent decision ______",
+        "For each proposed claim mark supported, unsupported or uncertain. Check source relevance, conflicting evidence and whether abstention was warranted. Blank judgments are intentional. Development is excluded from scoring.",
+    ]
+    for case in report["cases"]:
+        event = case["incident"]
+        split = "development" if case["label"] == "development" else "frozen"
+        rows.append(f"## {event['service']} ({split})")
+        rows.append(
+            f"{event['description']} / {event['severity']} / {event['occurred_at']}"
+        )
+        for ref in case["references"]:
+            rows.append(
+                f"- {ref['alias']} / {ref['name']} v{ref['version']} [{ref['start_pos']},{ref['end_pos']}) / {ref['id']} / {ref['body']}"
+            )
+        if not case["references"]:
+            rows.append("No eligible evidence pair. No model call.")
+            for doc in case["inputs"]:
+                rows.append(f"Excluded input ({doc['kind']}) / {doc['content']}")
+        for i, attempt in enumerate(case["attempts"], 1):
+            outcome = attempt.get(
+                "error", "validated" if attempt["schema"] else "invalid schema"
+            )
+            rows.append(f"**Attempt {i} / {outcome}**")
+            if not attempt["schema"]:
+                rows.append(json.dumps(attempt["raw"]))
+                continue
+            decision = attempt["output"]
+            for item in decision["claims"]:
+                rows.append(f"- {item['alias']} / {item['quote']} / judgment ______")
+            if not decision["claims"]:
+                rows.append("Model abstained.")
+            rows.append("Proposed check / " + decision["next_step"])
+        finding = case["finding"]
+        result = finding.get(
+            "error",
+            "published abstention"
+            if finding.get("insufficient")
+            else "published claims",
+        )
+        rows.append(
+            f"Result / {result}. Citation verdict ______  Abstention verdict ______  Notes ______"
+        )
+    return "\n\n".join(rows) + "\n"
+
+
 def main():
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     env = dict(
@@ -206,6 +255,7 @@ def main():
     )
     Path("artifacts").mkdir(exist_ok=True)
     Path("artifacts/qwen.json").write_text(json.dumps(report, indent=2))
+    Path("artifacts/worksheet.md").write_text(worksheet(report), encoding="utf-8")
     for record in records:
         print("CASE_JSON", json.dumps(record))
     print("METRICS", json.dumps({k: v for k, v in report.items() if k != "cases"}))

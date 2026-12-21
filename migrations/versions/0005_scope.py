@@ -44,11 +44,13 @@ def upgrade():
         c.tenant=NEW.tenant AND c.incident=NEW.incident ORDER BY c.chunk::text);
       IF jsonb_typeof(payload->'citations') IS DISTINCT FROM 'array'
         OR ids <> ARRAY(SELECT value FROM jsonb_array_elements_text(payload->'citations') ORDER BY value)
-        OR (payload ? 'claims' AND (ids <> ARRAY(SELECT DISTINCT x->>'citation'
+        OR jsonb_typeof(payload->'claims') IS DISTINCT FROM 'array'
+        OR jsonb_array_length(payload->'claims') <> cardinality(ids)
+        OR ids <> ARRAY(SELECT DISTINCT x->>'citation'
           FROM jsonb_array_elements(payload->'claims') x ORDER BY 1)
           OR EXISTS(SELECT FROM jsonb_array_elements(payload->'claims') x
           WHERE NOT EXISTS(SELECT FROM bridge.chunks c WHERE c.tenant=NEW.tenant
-          AND c.id::text=x->>'citation' AND c.body=x->>'quote'))))
+          AND c.id::text=x->>'citation' AND c.body=x->>'quote'))
       THEN RAISE EXCEPTION 'citation set mismatch' USING ERRCODE='23514'; END IF;
       RETURN NULL;
     END $$;
