@@ -30,7 +30,7 @@ jobs:
           echo 'services: {db: {ports: ["127.0.0.1:55439:5432"]}}' > "$RUNNER_TEMP/db.yaml"
           docker compose -f compose.yaml -f "$RUNNER_TEMP/db.yaml" up --wait db
           docker compose build init
-          docker compose run --rm init
+          docker compose -f compose.yaml -f "$RUNNER_TEMP/db.yaml" run --rm init
       - name: Smoke test then investigate synthetic incidents
         run: |
           free -m
