@@ -39,7 +39,10 @@ def main():
                 ),
                 dict(n=name),
             )
-            for role in ["reader", "source"]:
+            roles = ["reader", "source"]
+            if os.getenv(f"TOKEN_{code}_MANAGER"):
+                roles.append("manager")
+            for role in roles:
                 principal = db.scalar(
                     text(
                         "insert into bridge.principals(name) values(:n) on conflict(name) do update set name=excluded.name returning id"
@@ -51,7 +54,7 @@ def main():
                     raise SystemExit("Development token too short")
                 db.execute(
                     text("""insert into bridge.memberships values(:t,:p,:r,:h) on conflict(tenant,principal)
-                    do update set token_hash=excluded.token_hash"""),
+                    do update set token_hash=excluded.token_hash,role=excluded.role"""),
                     dict(
                         t=tenant,
                         p=principal,

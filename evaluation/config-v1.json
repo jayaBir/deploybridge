@@ -1,0 +1,22 @@
+{
+  "split": "held",
+  "sha256": "e6251367c3fd648fe72f15013ecb1f5e744460fe877e18101ab9a8abafebd963",
+  "embedding": "MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41/quint8",
+  "k": 5,
+  "cosine_floor": 0.25,
+  "rrf": 60,
+  "branch_depth": 15,
+  "chunk_size": 600,
+  "overlap": 60,
+  "generator": "Qwen2.5-0.5B-Instruct-GGUF@9217f5db79a29953eb74d5343926648285ec7e67/Q4_K_M",
+  "prompt": "qwen-json-v1",
+  "temperature": 0,
+  "seed": 17,
+  "max_tokens": 300,
+  "source_sha256": {
+    "heldout": "338EC0AA002B9EA793328EA306AB4D9A4FB2EF62F9EEC644F6C51F599E9F7B82",
+    "evidence": "CCE5363155E5E58AE4D4FE1E30B8D55A65DE09ADFF1204F80086DF1881A73545",
+    "providers": "19C727D545ACC3ED17750CF0256B2AD656ED81E44DD688AD5C98C983A89A641A",
+    "local_llm": "0C8499A8967DF96ABA1CD565AEDC7EB31D50E48D110676BEFCBF2B48E3ED1165"
+  }
+}

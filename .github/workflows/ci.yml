@@ -33,10 +33,17 @@ jobs:
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test alembic downgrade base
       - run: docker compose run --rm --no-deps test alembic upgrade 0001
-      - run: docker compose run --rm --no-deps test python scripts/setup.py seed
+      - run: docker compose run --rm --no-deps test alembic upgrade 0002
+      - run: docker compose run --rm --no-deps test alembic upgrade head
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test
+      - run: docker compose run --rm --no-deps test python scripts/evaluate.py
       - run: docker compose up -d api worker
       - run: python scripts/demo.py
       - run: docker compose restart api worker db
       - run: python scripts/demo.py --verify
+      - run: docker compose stop api worker
+      - run: INVESTIGATION_MODE=rag docker compose up -d api worker
+      - run: python scripts/rag_demo.py
+      - run: docker compose restart api worker db
+      - run: python scripts/rag_demo.py --verify

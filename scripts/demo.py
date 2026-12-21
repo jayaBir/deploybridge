@@ -1,14 +1,17 @@
 """Meadowline lifecycle smoke. Run twice around a service restart."""
 
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-env = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines())
-base = "http://127.0.0.1:8000"
+env = dict(
+    line.split("=", 1) for line in Path(".env").read_text().splitlines() if "=" in line
+)
+base = "http://127.0.0.1:" + os.getenv("API_PORT", "8000")
 body = dict(
     source="relay",
     event_id="demo-checkout-1",
@@ -26,7 +29,7 @@ def call(path, who="A_SOURCE", event=None):
         headers={
             "Authorization": "Bearer " + env["TOKEN_" + who],
             "Content-Type": "application/json",
-            "Idempotency-Key": "demo-1",
+            "Idempotency-Key": (event or {}).get("event_id", "demo-1"),
         },
     )
     try:
