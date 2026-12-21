@@ -172,3 +172,94 @@ def test_context_exclusion(sensitive):
 
     assert not safe(sensitive)
     assert not supported("checkout timeout", "checkout timeout " + sensitive)
+
+
+@pytest.mark.parametrize(
+    "observation,reason",
+    [
+        ("sensor drift was confirmed", None),
+        ("sensor drift was not detected", "negated_evidence"),
+        ("sensor drift suspected", "ambiguous_evidence"),
+        ("sensor drift confirmed but probes disagree", "conflicting_evidence"),
+        ("sensor drift diagnostic scheduled", "unverified_observation"),
+        ("sensor drift 100 times", "unverified_observation"),
+    ],
+)
+def test_evidence_consistency(observation, reason):
+    from deploybridge.consistency import assess
+
+    book, log = uuid4(), uuid4()
+    ctx = Context(
+        service="telemetry",
+        description="sensor drift",
+        logs=frozenset([log]),
+        evidence={
+            book: "Possible cause: sensor drift following power loss",
+            log: observation,
+        },
+    )
+    assert assess(ctx) == reason
+    if not reason:
+        ctx.evidence[uuid4()] = "Possible cause: sensor drift after component wear"
+        assert assess(ctx) == "competing_hypotheses"
+        assert (
+            assess(ctx.model_copy(update={"logs": frozenset()}))
+            == "insufficient_evidence"
+        )
+
+
+def test_request_state_reuse_and_mixed_failure(monkeypatch):
+    import json
+
+    from deploybridge.investigate import publishable
+    from deploybridge.local_llm import MODEL, LocalLLM
+
+    model = LocalLLM()
+    book, log = uuid4(), uuid4()
+    ctx = Context(
+        service="node",
+        description="node failure",
+        logs=frozenset([log]),
+        evidence={
+            book: "Possible cause: node failure after data loss",
+            log: "node failure detected",
+        },
+    )
+    repairs = []
+
+    def request(payload):
+        repairs.append("Repair the JSON" in payload["messages"][1]["content"])
+        if len(repairs) == 4:
+            raise ConnectionError()
+        return dict(
+            model=MODEL,
+            usage=dict(prompt_tokens=71, completion_tokens=13),
+            choices=[
+                dict(
+                    message=dict(
+                        content=json.dumps(
+                            dict(
+                                claims=[dict(alias="E1", quote=ctx.evidence[book])],
+                                next_step="Review incident timeline",
+                            )
+                        )
+                    )
+                )
+            ],
+        )
+
+    monkeypatch.setattr(model, "request", request)
+    first = publishable(model, ctx)
+    assert first["abstention_reason"] == "validation_exhausted" and first[
+        "model_tokens"
+    ] == [142, 26]
+    with pytest.raises(ProviderError, match="provider_failure"):
+        publishable(model, ctx)
+    assert model.usage == [71, 13] and repairs == [False, True, False, True]
+    assert first["model_tokens"] == [142, 26]
+    missing = publishable(model, Context(service="node", evidence={}))
+    assert missing["model_tokens"] == [0, 0] and model.attempts == 0
+    assert (
+        missing["review_required"]
+        and missing["abstention_reason"] == "insufficient_evidence"
+    )

@@ -328,3 +328,99 @@ def test_subset_and_exact_set(monkeypatch, fault):
         observed_at="2026-01-10T10:00:00Z",
     )
     assert client.get(path, headers=auth()).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["invalid", "unavailable", "timeout", "ambiguous", "conflict", "model_abstained"],
+)
+def test_safe_review_persistence(monkeypatch, failure):
+    import json
+
+    from deploybridge.local_llm import MODEL, LocalLLM
+    from deploybridge.providers import ProviderError
+
+    upload(content="Possible cause: checkout timeout after overload")
+    upload(
+        "event.txt",
+        "checkout timeout detected",
+        kind="log",
+        observed_at="2026-01-10T10:00:00Z",
+    )
+    if failure in {"ambiguous", "conflict"}:
+        upload(
+            "another.txt",
+            "checkout timeout "
+            + (
+                "possibly observed"
+                if failure == "ambiguous"
+                else "reported but disproved"
+            ),
+            kind="log",
+            observed_at="2026-01-10T10:01:00Z",
+        )
+    path = incident()
+    owner = uuid4()
+    lease = claim(owner)
+    model = LocalLLM()
+
+    def request(payload):
+        if failure == "unavailable":
+            raise ConnectionError()
+        if failure == "timeout":
+            raise TimeoutError()
+        return dict(
+            model=MODEL,
+            usage=dict(prompt_tokens=30, completion_tokens=20),
+            choices=[
+                dict(
+                    message=dict(
+                        content=json.dumps(
+                            dict(
+                                claims=[]
+                                if failure == "model_abstained"
+                                else [dict(alias="E99", quote="forged")],
+                                next_step="Inspect related traces",
+                            )
+                        )
+                    )
+                )
+            ],
+        )
+
+    monkeypatch.setattr(model, "request", request)
+    if failure in {"unavailable", "timeout"}:
+        with pytest.raises(
+            ProviderError,
+            match="deadline" if failure == "timeout" else "provider_failure",
+        ):
+            investigate(lease, owner, Fixture(), model)
+        assert client.get(path, headers=auth()).status_code == 404
+        return
+    assert investigate(lease, owner, Fixture(), model)
+    engine("API_URL").dispose()
+    result = client.get(path, headers=auth("A_READER")).json()
+    assert result["insufficient"] and result["review_required"]
+    assert (
+        result["abstention_reason"]
+        == {
+            "invalid": "validation_exhausted",
+            "ambiguous": "ambiguous_evidence",
+            "conflict": "conflicting_evidence",
+            "model_abstained": "model_abstained",
+        }[failure]
+    )
+    count = {"invalid": 2, "model_abstained": 1}.get(failure, 0)
+    assert model.attempts == count and result["model_tokens"] == [
+        count * 30,
+        count * 20,
+    ]
+    assert (
+        not result["claims"]
+        and not result["citations"]
+        and not result["probable_causes"]
+    )
+    assert client.get(path, headers=auth("B_READER")).status_code == 404
+    assert claim(uuid4()) is None
+    with engine("MIGRATION_URL").connect() as db:
+        assert db.scalar(text("select count(*) from bridge.citations")) == 0

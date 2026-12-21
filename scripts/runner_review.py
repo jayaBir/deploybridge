@@ -47,49 +47,45 @@ def worksheet(report):
     rows = [
         "# Synthetic incident review",
         report["model"],
-        "Reviewer ______   Date ______   Independent decision ______",
-        "For each proposed claim mark supported, unsupported or uncertain. Check source relevance, conflicting evidence and whether abstention was warranted. Blank judgments are intentional. Development is excluded from scoring.",
+        "Reviewer ______   Date ______   Decision ______",
+        "Mark each claim supported, unsupported or uncertain. Review citations and abstention separately. Input passages may have been excluded before inference. See qwen.json for source offsets and rejected attempts.",
     ]
     for case in report["cases"]:
         event = case["incident"]
-        split = "development" if case["label"] == "development" else "frozen"
-        rows.append(f"## {event['service']} ({split})")
         rows.append(
-            f"{event['description']} / {event['severity']} / {event['occurred_at']}"
+            f"### {case['split']} / {event['service']} / {event['description']} / {event['severity']} / {event['occurred_at']}"
         )
-        for ref in case["references"]:
-            rows.append(
-                f"- {ref['alias']} / {ref['name']} v{ref['version']} [{ref['start_pos']},{ref['end_pos']}) / {ref['id']} / {ref['body']}"
-            )
-        if not case["references"]:
-            rows.append("No eligible evidence pair. No model call.")
-            for doc in case["inputs"]:
-                rows.append(f"Excluded input ({doc['kind']}) / {doc['content']}")
-        for i, attempt in enumerate(case["attempts"], 1):
-            outcome = attempt.get(
-                "error", "validated" if attempt["schema"] else "invalid schema"
-            )
-            rows.append(f"**Attempt {i} / {outcome}**")
-            if not attempt["schema"]:
-                rows.append(json.dumps(attempt["raw"]))
-                continue
-            decision = attempt["output"]
-            for item in decision["claims"]:
-                rows.append(f"- {item['alias']} / {item['quote']} / judgment ______")
-            if not decision["claims"]:
-                rows.append("Model abstained.")
-            rows.append("Proposed check / " + decision["next_step"])
+        for doc in case["inputs"]:
+            rows.append(f"- {doc['kind']} / {doc['content']}")
         finding = case["finding"]
-        result = finding.get(
-            "error",
-            "published abstention"
-            if finding.get("insufficient")
-            else "published claims",
+        for item in finding.get("claims", []):
+            rows.append(
+                f"- Published {item['kind']} / {item['quote']} / {item['citation']} / judgment ______"
+            )
+        result = (
+            finding.get("error")
+            or finding.get("abstention_reason")
+            or "published claims"
         )
         rows.append(
-            f"Result / {result}. Citation verdict ______  Abstention verdict ______  Notes ______"
+            f"Outcome / {result}. Citations ______  Abstention ______  Notes ______"
         )
     return "\n\n".join(rows) + "\n"
+
+
+def metrics(cases):
+    answers = [c for c in cases if c["label"] == "answerable"]
+    required = [c for c in cases if c["label"] != "answerable"]
+    return dict(
+        total=len(cases),
+        answerable=len(answers),
+        successful=sum(c["internal_match"] for c in answers),
+        false_abstentions=sum(c["finding"].get("insufficient", False) for c in answers),
+        required=len(required),
+        abstained=sum(c["internal_match"] for c in required),
+        errors=sum("error" in c["finding"] for c in cases),
+        calls=sum(len(c["attempts"]) for c in cases),
+    )
 
 
 def main():
@@ -123,6 +119,13 @@ def main():
     frozen = Path("evaluation/generation-v2.json").read_bytes().replace(b"\r\n", b"\n")
     digest = hashlib.sha256(frozen).hexdigest()
     assert digest == "fc4313926bab7987af4ceb4f2dc8e758c27bb38ef06046bdbc77d0c112f9d60a"
+    held = Path("evaluation/generation-v3.json").read_bytes().replace(b"\r\n", b"\n")
+    held_digest = hashlib.sha256(held).hexdigest()
+    assert (
+        held_digest
+        == "2d8da2b4dd97a1264f65152943198c699daf1cc42bdccff14eb2523b3bd9ee9b"
+    )
+    assert len(json.loads(frozen)) == 9 and len(json.loads(held)) >= 30
     records = []
     for case, query, guide, log, label in [
         (
@@ -133,11 +136,17 @@ def main():
             "development",
         ),
         *json.loads(frozen),
+        *json.loads(held),
     ]:
+        split = (
+            "development"
+            if not records
+            else ("regression" if len(records) <= 9 else "frozen")
+        )
         when = "2026-01-10T10:00:00Z"
         inputs = []
-        if guide:
-            for kind, body in [("runbook", guide), ("log", log)]:
+        for kind, body in [("runbook", guide), ("log", log)]:
+            if body:
                 doc = dict(
                     name=kind + ".txt",
                     kind=kind,
@@ -178,7 +187,17 @@ def main():
                 headers=headers("READER"),
             ).json()
             assert finding["embedding"] == encoder.revision
-            assert finding["model"] == (MODEL if model.context else "no-evidence-v2")
+            assert finding["model"] == (
+                MODEL if model.context else "evidence-policy-v3"
+            )
+            assert finding["model_tokens"] == model.usage
+            if finding["insufficient"]:
+                assert finding["review_required"] and finding["abstention_reason"]
+                assert (
+                    not finding["claims"]
+                    and not finding["citations"]
+                    and not finding["probable_causes"]
+                )
             assert sorted(finding["citations"]) == sorted(
                 {x["citation"] for x in finding["claims"]}
             )
@@ -221,6 +240,7 @@ def main():
         records.append(
             dict(
                 incident=event,
+                split=split,
                 inputs=inputs,
                 context=context.prompt_data() if context else {},
                 label=label,
@@ -246,7 +266,12 @@ def main():
     )
     report = dict(
         model=MODEL,
-        split_sha256=digest,
+        regression_sha256=digest,
+        split_sha256=held_digest,
+        scores={
+            split: metrics([c for c in records if c["split"] == split])
+            for split in ("regression", "frozen")
+        },
         embedding=encoder.revision,
         runtime="b13571",
         peak_rss=memory,

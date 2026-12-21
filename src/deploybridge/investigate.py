@@ -6,13 +6,16 @@ from uuid import UUID
 from sqlalchemy import Connection, text
 
 from deploybridge.config import engine
+from deploybridge.consistency import assess
 from deploybridge.evidence import retrieve
+from deploybridge.local_llm import LocalLLM
 from deploybridge.providers import (
     Context,
     Encoder,
     Extractive,
     Generator,
     ProviderError,
+    SemanticError,
     generate,
 )
 
@@ -40,6 +43,40 @@ def supported(query: str, body: str) -> bool:
     return (
         safe(body)
         and len(terms.intersection(re.findall(r"\w{3,}", body.casefold()))) >= 2
+    )
+
+
+def publishable(generator: Generator, context: Context) -> dict[str, object]:
+    reason = assess(context)
+    if isinstance(generator, LocalLLM):
+        generator.begin_request()
+    if not reason:
+        try:
+            result = generate(generator, context)
+        except SemanticError:
+            reason = "validation_exhausted"
+        else:
+            if not result["insufficient"]:
+                return result
+            reason = "model_abstained"
+    invoked = isinstance(generator, LocalLLM) and generator.attempts > 0
+    return dict(
+        summary="Insufficient consistent evidence",
+        probable_causes=[],
+        claims=[],
+        citations=[],
+        insufficient=True,
+        review_required=True,
+        abstention_reason=reason,
+        evidence_gaps=[reason],
+        next_steps=["Request human review of the incident evidence"],
+        model=generator.revision if invoked else "evidence-policy-v3",
+        prompt=generator.prompt
+        if invoked and isinstance(generator, LocalLLM)
+        else "evidence-policy-v3",
+        model_tokens=generator.usage if isinstance(generator, LocalLLM) else [0, 0],
+        fixture_tokens=[0, 0],
+        cost_usd=0.0,
     )
 
 
@@ -77,7 +114,8 @@ def investigate(
         evidence=passages,
         logs=frozenset(p.id for p in groups[-1]) if passages else frozenset(),
     )
-    output = generate(generator, context)
+    output = publishable(generator, context)
+
     cited = [UUID(x) for x in cast(list[str], output["citations"])]
     output["embedding"] = encoder.revision
     with engine("WORKER_URL").begin() as db:

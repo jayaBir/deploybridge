@@ -5,6 +5,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from contextvars import copy_context
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Protocol, TypeVar
@@ -20,18 +21,27 @@ class ProviderError(Exception):
     pass
 
 
+class SemanticError(ProviderError):
+    """A model response was received but failed content validation."""
+
+
 def bounded(call: Callable[[], T], seconds: float = 5) -> T:
     deadline = time.monotonic() + seconds
+    errors: list[Exception] = []
     for _ in range(2):
-        future = pool.submit(call)
+        future = pool.submit(copy_context().run, call)
         try:
             return future.result(timeout=max(0, deadline - time.monotonic()))
         except TimeoutError:
             future.cancel()
             raise ProviderError("deadline") from None
-        except Exception:
-            continue
-    raise ProviderError("provider_failure")
+        except Exception as exc:
+            errors.append(exc)
+    if all(isinstance(error, SemanticError) for error in errors):
+        raise SemanticError("validation_exhausted")
+    raise ProviderError("provider_failure") from next(
+        error for error in errors if not isinstance(error, SemanticError)
+    )
 
 
 class Encoder(Protocol):
@@ -194,6 +204,8 @@ class Extractive:
 def generate(provider: Generator, context: Context) -> dict[str, object]:
     from deploybridge.local_llm import LocalLLM, resolve
 
+    if isinstance(provider, LocalLLM):
+        provider.begin_request()
     expected = Extractive().generate(context)
     local = isinstance(provider, LocalLLM)
 
@@ -218,6 +230,8 @@ def generate(provider: Generator, context: Context) -> dict[str, object]:
                 return answer
             answer = Answer.model_validate(raw)
         except ValidationError:
+            if local:
+                raise SemanticError("schema") from None
             raise ProviderError("schema") from None
         if set(answer.citations) != set(context.evidence) or len(
             answer.citations

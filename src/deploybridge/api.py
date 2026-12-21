@@ -179,6 +179,8 @@ def job(job_id: UUID, db: DB) -> Job:
 
 
 class Finding(Answer):
+    review_required: bool = False
+    abstention_reason: str | None = None
     claims: list[dict[str, str]] = []
     model: str
     prompt: str

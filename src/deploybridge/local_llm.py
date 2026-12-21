@@ -1,12 +1,14 @@
 """Optional loopback-only llama.cpp adapter for a pinned GGUF."""
 
 import json
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from http.client import HTTPConnection
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from deploybridge.providers import Answer, Context, ProviderError
+from deploybridge.providers import Answer, Context, ProviderError, SemanticError
 
 MODEL = (
     "Qwen/Qwen2.5-0.5B-Instruct-GGUF@9217f5db79a29953eb74d5343926648285ec7e67/Q4_K_M"
@@ -42,19 +44,19 @@ def resolve(raw: object, context: Context) -> tuple[Answer, list[dict[str, str]]
     for claim in decision.claims:
         key = aliases.get(claim.alias)
         if key is None or key in ids or claim.quote != context.evidence[key]:
-            raise ProviderError("invalid_citation_or_quote")
+            raise SemanticError("invalid_citation_or_quote")
         if key in context.logs:
             observed.append(claim.quote)
         elif claim.quote.startswith("Possible cause:"):
             causes.append(claim.quote)
         else:
-            raise ProviderError("unsupported_hypothesis")
+            raise SemanticError("unsupported_hypothesis")
         ids.append(key)
         claims.append(
             dict(kind=context.kind(key), quote=claim.quote, citation=str(key))
         )
     if ids and not observed:
-        raise ProviderError("missing_observation")
+        raise SemanticError("missing_observation")
     return Answer(
         summary=" ".join(observed) or "Insufficient evidence",
         probable_causes=causes,
@@ -65,13 +67,30 @@ def resolve(raw: object, context: Context) -> tuple[Answer, list[dict[str, str]]
     ), claims
 
 
+@dataclass
+class RequestState:
+    usage: list[int] = field(default_factory=lambda: [0, 0])
+    attempts: int = 0
+
+
 class LocalLLM:
     revision = MODEL
     prompt = "evidence-selection-v2"
 
     def __init__(self) -> None:
-        self.usage = [0, 0]
-        self.attempts = 0
+        self._state: ContextVar[RequestState] = ContextVar("generation")
+        self.begin_request()
+
+    def begin_request(self) -> None:
+        self._state.set(RequestState())
+
+    @property
+    def usage(self) -> list[int]:
+        return self._state.get().usage
+
+    @property
+    def attempts(self) -> int:
+        return self._state.get().attempts
 
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
         return 0.0
@@ -101,7 +120,7 @@ class LocalLLM:
         fields["quote"]["enum"] = list(context.evidence.values())
         if len(content.encode()) > 1350:
             raise ProviderError("context_budget")
-        self.attempts += 1
+        self._state.get().attempts += 1
         data = self.request(
             {
                 "model": self.revision,
@@ -137,4 +156,7 @@ class LocalLLM:
         self.usage[1] += usage["completion_tokens"]
         if usage["prompt_tokens"] > 1748 or usage["completion_tokens"] > 300:
             raise ProviderError("token_budget")
-        return json.loads(data["choices"][0]["message"]["content"])
+        try:
+            return json.loads(data["choices"][0]["message"]["content"])
+        except json.JSONDecodeError:
+            raise SemanticError("invalid_json") from None
