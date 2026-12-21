@@ -11,12 +11,20 @@ from fastapi.testclient import TestClient
 
 from deploybridge.api import app
 from deploybridge.investigate import investigate
-from deploybridge.local_llm import MODEL, Decision, LocalLLM, resolve
+from deploybridge.local_llm import MODEL as BASELINE
+from deploybridge.local_llm import Decision, LocalLLM, resolve
 from deploybridge.providers import MiniLM, ProviderError
 from deploybridge.worker import claim
 
+MODEL = {
+    "0.5B": BASELINE,
+    "1.5B": "Qwen/Qwen2.5-1.5B-Instruct-GGUF@91cad51170dc346986eccefdc2dd33a9da36ead9/Q4_K_M",
+}[os.environ["TRIAL"]]
+
 
 class Recorder(LocalLLM):
+    revision = MODEL
+
     def __init__(self):
         super().__init__()
         self.responses = []

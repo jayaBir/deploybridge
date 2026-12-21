@@ -28,3 +28,9 @@ For B, deploy region-specific credentials, endpoint allowlists and outbound netw
 ## Phase 2 evidence boundary
 
 Only managers ingest. Worker context resolves the live owner, job and epoch inside PostgreSQL. Current tenant-visible runbooks and logs are scoped by the leased service. API findings are hidden when any cited chunk becomes inaccessible. The [operator guide](rag.md) details the restrictive extractor, data handling limits and local evaluation.
+
+## Phase 2 evidence boundaries
+
+Migration 0005 replaces the session-independent 24-hour ceiling with an owner-controlled 30-minute function shared by worker RLS and retrieval. Explicit incident links remain exclusive to that incident. Current revision, tenant, service, ACL and lease restrictions still apply. A deferred trigger with fixed search path checks persisted references against the full citation set and verifies claim quotes. Reader RLS compares the exact visible IDs with the declared set. Deployment uses the trusted migration role with full visibility. Runtime roles have no trigger execution or policy-edit privileges. Downgrading restores older, less restrictive policies and is for isolated recovery testing only.
+
+Bounded untrusted text is filtered before inference. Pattern filters can miss sensitive content. Keep hosted trials synthetic. The model can propose a read-only diagnostic step but cannot execute actions. Citation integrity does not establish factual support.

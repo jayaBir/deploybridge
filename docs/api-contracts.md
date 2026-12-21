@@ -30,3 +30,7 @@ Persist a generated operation UUID once per approved proposal version. In one tr
 ## Phase 2 implementation
 
 The [implemented API](rag.md) accepts bounded JSON text and runs ingestion inline. A published receipt returns 201. A failed embedding returns 503 with a status Location. The proposed multipart asynchronous contract remains deferred. GET /v1/incidents/{id}/findings returns the current authorized finding. GET /v1/evidence/{id} resolves normalized offsets.
+
+## Phase 2 findings
+
+GET /v1/incidents/{id}/findings exposes claims with kind (observation or hypothesis), quote and citation (chunk UUID). The top-level citations array lists the distinct selected chunks. Resolve them via GET /v1/evidence/{id} for version and offsets. A finding with any inaccessible citation returns 404. Aliases do not cross the model boundary into the API. Historical findings without claim mappings return an empty claims list. For the real provider, no-evidence-v2 indicates deterministic abstention with zero model tokens. A model-selected abstention retains its actual model and usage.

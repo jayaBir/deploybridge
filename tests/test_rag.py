@@ -38,6 +38,10 @@ def clean():
     with engine("MIGRATION_URL").begin() as db:
         assert db.scalar(text("select current_database()")) == "bridge_test"
         db.execute(text("truncate bridge.documents,bridge.incidents cascade"))
+    yield
+    with engine("MIGRATION_URL").begin() as db:
+        assert db.scalar(text("select current_database()")) == "bridge_test"
+        db.execute(text("truncate bridge.documents,bridge.incidents cascade"))
 
 
 def incident():
