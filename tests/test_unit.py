@@ -263,3 +263,73 @@ def test_request_state_reuse_and_mixed_failure(monkeypatch):
         missing["review_required"]
         and missing["abstention_reason"] == "insufficient_evidence"
     )
+
+
+def test_concurrent_shared_provider(monkeypatch):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from deploybridge.local_llm import MODEL, LocalLLM
+
+    model = LocalLLM()
+    meet = Barrier(2)
+
+    def request(payload):
+        content = payload["messages"][1]["content"]
+        assert "Repair the JSON" not in content
+        count = int(json.loads(content)["incident"]["service"])
+        meet.wait(timeout=3)
+        return dict(
+            model=MODEL,
+            usage=dict(prompt_tokens=count, completion_tokens=7),
+            choices=[
+                dict(
+                    message=dict(
+                        content=json.dumps(
+                            dict(claims=[], next_step="Inspect related traces")
+                        )
+                    )
+                )
+            ],
+        )
+
+    monkeypatch.setattr(model, "request", request)
+
+    def one(count):
+        result = generate(
+            model, Context(service=str(count), evidence={uuid4(): "local observation"})
+        )
+        return (result["model_tokens"], model.attempts)
+
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        assert list(callers.map(one, [81, 92])) == [([81, 7], 1), ([92, 7], 1)]
+
+
+def test_previous_generation_regressions():
+    import json
+    from pathlib import Path
+
+    from deploybridge.consistency import assess
+    from deploybridge.investigate import supported
+
+    cases = json.loads(
+        (Path(__file__).parents[1] / "evaluation/generation-v2.json").read_text(
+            encoding="utf8"
+        )
+    )
+    assert len(cases) == 9
+    for service, query, guide, log, label in cases:
+        book_id, log_id = uuid4(), uuid4()
+        evidence = {
+            key: value
+            for key, value in [(book_id, guide), (log_id, log)]
+            if value and supported(query, value)
+        }
+        context = Context(
+            service=service,
+            description=query,
+            evidence=evidence,
+            logs=frozenset([log_id]) if log_id in evidence else frozenset(),
+        )
+        assert (assess(context) is None) == (label == "answerable"), service

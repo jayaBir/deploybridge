@@ -1,9 +1,9 @@
 """Optional loopback-only llama.cpp adapter for a pinned GGUF."""
 
 import json
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from http.client import HTTPConnection
+from threading import local
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -73,24 +73,37 @@ class RequestState:
     attempts: int = 0
 
 
+class RequestSlot(local):
+    def __init__(self) -> None:
+        self.current = RequestState()
+
+
 class LocalLLM:
     revision = MODEL
     prompt = "evidence-selection-v2"
 
     def __init__(self) -> None:
-        self._state: ContextVar[RequestState] = ContextVar("generation")
-        self.begin_request()
+        self._slot = RequestSlot()
 
-    def begin_request(self) -> None:
-        self._state.set(RequestState())
+    def begin_request(self) -> RequestState:
+        self._slot.current = RequestState()
+        return self._slot.current
+
+    def attempt(self, context: Context, state: RequestState) -> object:
+        # Share only this investigation's counters with the executor thread.
+        self._slot.current = state
+        try:
+            return self.generate(context)
+        finally:
+            self._slot.current = RequestState()
 
     @property
     def usage(self) -> list[int]:
-        return self._state.get().usage
+        return self._slot.current.usage
 
     @property
     def attempts(self) -> int:
-        return self._state.get().attempts
+        return self._slot.current.attempts
 
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
         return 0.0
@@ -120,7 +133,7 @@ class LocalLLM:
         fields["quote"]["enum"] = list(context.evidence.values())
         if len(content.encode()) > 1350:
             raise ProviderError("context_budget")
-        self._state.get().attempts += 1
+        self._slot.current.attempts += 1
         data = self.request(
             {
                 "model": self.revision,

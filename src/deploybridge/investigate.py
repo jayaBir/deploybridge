@@ -48,7 +48,7 @@ def supported(query: str, body: str) -> bool:
 
 def publishable(generator: Generator, context: Context) -> dict[str, object]:
     reason = assess(context)
-    if isinstance(generator, LocalLLM):
+    if reason and isinstance(generator, LocalLLM):
         generator.begin_request()
     if not reason:
         try:

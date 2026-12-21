@@ -5,7 +5,6 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from contextvars import copy_context
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Protocol, TypeVar
@@ -29,7 +28,7 @@ def bounded(call: Callable[[], T], seconds: float = 5) -> T:
     deadline = time.monotonic() + seconds
     errors: list[Exception] = []
     for _ in range(2):
-        future = pool.submit(copy_context().run, call)
+        future = pool.submit(call)
         try:
             return future.result(timeout=max(0, deadline - time.monotonic()))
         except TimeoutError:
@@ -204,8 +203,7 @@ class Extractive:
 def generate(provider: Generator, context: Context) -> dict[str, object]:
     from deploybridge.local_llm import LocalLLM, resolve
 
-    if isinstance(provider, LocalLLM):
-        provider.begin_request()
+    state = provider.begin_request() if isinstance(provider, LocalLLM) else None
     expected = Extractive().generate(context)
     local = isinstance(provider, LocalLLM)
 
@@ -223,7 +221,11 @@ def generate(provider: Generator, context: Context) -> dict[str, object]:
 
     def validated() -> Answer:
         try:
-            raw = provider.generate(context)
+            raw = (
+                provider.attempt(context, state)
+                if isinstance(provider, LocalLLM) and state is not None
+                else provider.generate(context)
+            )
             if local:
                 answer, resolved = resolve(raw, context)
                 claims[:] = resolved

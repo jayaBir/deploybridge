@@ -92,10 +92,18 @@ The version-one synthetic JSON manifests contain 40 development and 80 sealed he
 
 On the 29 answerable cases, real MiniLM semantic and hybrid both reached recall 1.0, precision 0.40 and MRR 1.0. Lexical reached 0.5172, 0.2069 and 0.6897. Eight of eleven missing queries yielded MiniLM candidates. Development tuning therefore required two shared terms before citing a hit. On this same development split, extractive runbook-only checks went from 58/147 matched citations to 58/58 and 3/11 to 11/11 abstentions. These are model-selection observations on templated queries. The workflow additionally requires matching log evidence. Independent grounding, 0–2 reviewer relevance and held-out generalization remain unmeasured. Preserve the thresholds in [the evaluation protocol](evaluation-strategy.md).
 
-## Generation v2
+## Generation and evidence policy v3
 
 The worker passes a bounded service, description, severity, event time and eligible quotes to the generator. It excludes suspicious inputs, requires corroborating log and runbook candidates, and labels passages as untrusted. A two-term match is a retrieval filter only. The model sees aliases scoped to this request. Prompt data over 1350 bytes fails closed. With no eligible evidence the worker records an abstention without invoking the LLM.
 
 The model selects whole quotes and a read-only step under constrained decoding. Empty selections abstain even with candidates. A nonempty result requires a log observation. Only runbook quotes explicitly marked as possible causes can be hypotheses. The server rejects duplicate, unknown or mismatched aliases, reconstructs claims from exact quotes and rechecks cited chunks under the renewed lease. Candidate retrieval does not itself create a citation. This is extractive selection, with no free-form factual synthesis. Exact quotation establishes provenance only. A model can select an irrelevant or contradictory passage.
 
 See [hosted trials and limitations](phase2-review.md).
+
+### Consistency and sufficiency
+
+Before generation the worker evaluates the entire eligible candidate set, including passages the model might omit. A bounded English grammar compares normalized event subjects, observation polarity and possible causes. A runbook is never an observation. Explicit negation, uncertainty, contrast, competing explanations, mismatched subjects and unrecognized observation forms lead to review. Direct incident links, ACLs and the migration-controlled time window are unchanged. The existing evidence-selection-v2 prompt still operates only on admitted inputs.
+
+Two failed semantic validations produce a review-required finding via the ordinary fenced transaction. Malformed generated JSON, invalid claim references and invalid hypotheses are content failures. Missing provider envelopes, HTTP errors, wrong models, deadlines, budget errors and mixed infrastructure/content failures remain operational errors. A lost lease or revoked selected chunk still prevents publication. Request state propagates into the validation executor, sharing usage only between attempts of one investigation. No schema change is required because finding metadata lives in JSONB. No external action or human review workflow is invoked.
+
+This policy deliberately accepts a narrow class of short, structured English incident statements. It cannot infer intent, temporal order or causality in arbitrary prose. Negation scope can be ambiguous. Complex valid reports can trigger unnecessary review. A misleading runbook can still present an incorrect but syntactically compatible cause. Retrieval misses and the top-three limit per source can hide contradictory evidence. Rejected, private and unrelated material is never sent for external adjudication.
