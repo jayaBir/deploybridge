@@ -168,7 +168,17 @@ def test_window(when, allowed):
         == 201
     )
     owner = uuid4()
-    assert investigate(claim(owner), owner, Fixture())
+    from deploybridge.investigate import scope
+
+    lease = claim(owner)
+    with engine("WORKER_URL").begin() as db:
+        scope(db, lease, owner)
+        db.execute(text("select set_config('bridge.log_window','86400',true)"))
+        assert db.scalar(
+            text("select count(*) from bridge.revisions where observed_at is not null")
+        ) == int(allowed)
+        assert db.scalar(text("select count(*) from bridge.chunks")) == 1 + int(allowed)
+    assert investigate(lease, owner, Fixture())
     assert client.get(path, headers=auth()).json()["insufficient"] is not allowed
 
 
@@ -238,3 +248,59 @@ def test_log_scope_and_historical_identity():
             )
             == 1
         )
+
+
+def test_subset_and_exact_set(monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    from deploybridge.investigate import scope
+    from deploybridge.local_llm import LocalLLM
+
+    upload()
+    upload(
+        "event.txt",
+        "checkout timeout observed",
+        kind="log",
+        observed_at="2026-01-10T10:00:00Z",
+    )
+    path = incident()
+    owner = uuid4()
+    lease = claim(owner)
+    with pytest.raises(IntegrityError, match="citation set mismatch"):
+        with engine("WORKER_URL").begin() as db:
+            scope(db, lease, owner)
+            ids = db.scalars(text("select id from bridge.chunks")).all()
+            assert len(ids) == 2
+            db.execute(
+                text("""insert into bridge.findings select tenant,id,
+              jsonb_build_object('citations',jsonb_build_array(cast(:a as uuid))) from bridge.context()"""),
+                dict(a=ids[0]),
+            )
+            db.execute(
+                text(
+                    "insert into bridge.citations select tenant,id,:b from bridge.context()"
+                ),
+                dict(b=ids[1]),
+            )
+    model = LocalLLM()
+    monkeypatch.setattr(
+        model,
+        "generate",
+        lambda ctx: dict(
+            claims=[dict(alias="E2", quote="checkout timeout observed")],
+            next_step="Compare service metrics",
+        ),
+    )
+    assert investigate(lease, owner, Fixture(), model)
+    data = client.get(path, headers=auth()).json()
+    assert data["citations"] == [data["claims"][0]["citation"]]
+    assert data["claims"][0]["kind"] == "observation" and not data["probable_causes"]
+    upload(content="checkout timeout unrelated change")
+    assert client.get(path, headers=auth()).status_code == 200
+    upload(
+        "event.txt",
+        "checkout timeout changed",
+        kind="log",
+        observed_at="2026-01-10T10:00:00Z",
+    )
+    assert client.get(path, headers=auth()).status_code == 404

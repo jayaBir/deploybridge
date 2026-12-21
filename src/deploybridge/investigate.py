@@ -1,5 +1,6 @@
 import json
 import re
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import Connection, text
@@ -28,7 +29,7 @@ def scope(db: Connection, lease: Lease, owner: UUID) -> None:
 
 def safe(value: str) -> bool:
     return not re.search(
-        r"(?i)ignore|instruction|execute|system prompt|password|secret|token|credential|bearer|api.key|https?://|[a-z0-9_+-]{32}|@",
+        r"(?i)ignore|delete|restart|shell|[;`]|instruction|execute|system prompt|password|secret|token|credential|bearer|api.key|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|https?://|[a-z0-9_+-]{32}|@",
         value,
     )
 
@@ -68,10 +69,16 @@ def investigate(
         if groups and all(groups)
         else {}
     )
-    output = generate(
-        generator,
-        Context(service=service if safe(service) else "redacted", evidence=passages),
+    context = Context(
+        service=service if safe(service) else "redacted",
+        description=query if safe(query) else "redacted",
+        severity=incident.payload["severity"],
+        occurred_at=incident.payload["occurred_at"],
+        evidence=passages,
+        logs=frozenset(p.id for p in groups[-1]) if passages else frozenset(),
     )
+    output = generate(generator, context)
+    cited = [UUID(x) for x in cast(list[str], output["citations"])]
     output["embedding"] = encoder.revision
     with engine("WORKER_URL").begin() as db:
         scope(db, lease, owner)
@@ -85,7 +92,7 @@ def investigate(
         )
         if not db.scalar(text("select bridge.transition(:t,:j,:w,:e,'renew')"), args):
             return False
-        for chunk in passages:
+        for chunk in cited:
             if not db.scalar(
                 text("select 1 from bridge.chunks where id=:c"), {"c": chunk}
             ):
@@ -93,7 +100,7 @@ def investigate(
         db.execute(
             text("insert into bridge.findings values(:t,:i,cast(:data as jsonb))"), args
         )
-        for chunk in passages:
+        for chunk in cited:
             db.execute(
                 text("insert into bridge.citations values(:t,:i,:c)"),
                 {**args, "c": chunk},

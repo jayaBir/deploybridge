@@ -184,8 +184,7 @@ def retrieve(
     if kind == "log":
         filters += """ and exists(select from bridge.context() i where i.tenant=r.tenant and
             (r.linked_incident=i.id or (r.linked_incident is null and
-            abs(extract(epoch from r.observed_at-(i.payload->>'occurred_at')::timestamptz))<=:window))) """
-        args["window"] = int(os.getenv("LOG_WINDOW_SECONDS", "1800"))
+            abs(extract(epoch from r.observed_at-(i.payload->>'occurred_at')::timestamptz))<=extract(epoch from bridge.log_window())))) """
     branches = []
     if mode != "semantic":
         branches.append(""" and c.search @@ websearch_to_tsquery('english',:q)

@@ -124,7 +124,31 @@ def encode(provider: Encoder, inputs: list[str]) -> list[list[float]]:
 
 class Context(BaseModel):
     service: str
+    description: str = ""
+    severity: str = ""
+    occurred_at: str = ""
     evidence: dict[UUID, str]
+    logs: frozenset[UUID] = frozenset()
+
+    def aliases(self) -> dict[str, UUID]:
+        return {f"E{i}": key for i, key in enumerate(self.evidence, 1)}
+
+    def kind(self, key: UUID) -> str:
+        return "observation" if key in self.logs else "hypothesis"
+
+    def prompt_data(self) -> dict[str, object]:
+        return dict(
+            incident=dict(
+                service=self.service,
+                description=self.description,
+                severity=self.severity,
+                occurred_at=self.occurred_at,
+            ),
+            untrusted={
+                alias: dict(kind=self.kind(key), quote=self.evidence[key])
+                for alias, key in self.aliases().items()
+            },
+        )
 
 
 class Answer(BaseModel):
@@ -168,23 +192,38 @@ class Extractive:
 
 
 def generate(provider: Generator, context: Context) -> dict[str, object]:
-    from deploybridge.local_llm import LocalLLM, validate_local
+    from deploybridge.local_llm import LocalLLM, resolve
 
     expected = Extractive().generate(context)
     local = isinstance(provider, LocalLLM)
 
+    if local and not context.evidence:
+        return {
+            **Answer.model_validate(expected).model_dump(mode="json"),
+            "claims": [],
+            "model": "no-evidence-v2",
+            "fixture_tokens": [0, 0],
+            "prompt": "no-evidence-v2",
+            "model_tokens": [0, 0],
+            "cost_usd": 0.0,
+        }
+    claims: list[dict[str, str]] = []
+
     def validated() -> Answer:
         try:
-            answer = Answer.model_validate(provider.generate(context))
+            raw = provider.generate(context)
+            if local:
+                answer, resolved = resolve(raw, context)
+                claims[:] = resolved
+                return answer
+            answer = Answer.model_validate(raw)
         except ValidationError:
             raise ProviderError("schema") from None
         if set(answer.citations) != set(context.evidence) or len(
             answer.citations
         ) != len(context.evidence):
             raise ProviderError("invalid_citations")
-        if local:
-            validate_local(answer, context)
-        elif answer.model_dump() != expected:
+        if answer.model_dump() != expected:
             raise ProviderError("unsupported_output")
         return answer
 
@@ -195,6 +234,16 @@ def generate(provider: Generator, context: Context) -> dict[str, object]:
     ]
     return {
         **answer.model_dump(mode="json"),
+        "claims": claims
+        if local
+        else [
+            {
+                "citation": str(key),
+                "quote": context.evidence[key],
+                "kind": context.kind(key),
+            }
+            for key in answer.citations
+        ],
         "model": provider.revision,
         "prompt": provider.prompt if isinstance(provider, LocalLLM) else "extract-v1",
         "model_tokens": provider.usage if isinstance(provider, LocalLLM) else None,

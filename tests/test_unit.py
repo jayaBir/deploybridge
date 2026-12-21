@@ -76,22 +76,22 @@ def test_local_contract(monkeypatch, fault):
     context = Context(
         service="checkout", evidence={uuid4(): "checkout timeout observed"}
     )
+    context.logs = frozenset(context.evidence)
     model = LocalLLM()
 
     def request(payload):
         assert payload["max_tokens"] == 300
+        assert str(next(iter(context.evidence))) not in json.dumps(payload)
         result = dict(
-            summary="checkout timeout observed",
-            probable_causes=[],
-            citations=[str(next(iter(context.evidence)))],
-            insufficient=False,
-            evidence_gaps=[],
-            next_steps=["Verify trace"],
+            claims=[dict(alias="E1", quote="checkout timeout observed")],
+            next_step="Inspect related traces",
         )
         if fault == "claim":
-            result["probable_causes"] = ["Database corruption"]
+            result["claims"][0]["quote"] = (
+                "checkout timeout observed after database corruption"
+            )
         if fault == "citation":
-            result["citations"] = [str(uuid4())]
+            result["claims"][0]["alias"] = "E999"
         return dict(
             model=MODEL,
             usage=dict(prompt_tokens=90, completion_tokens=40),
@@ -111,3 +111,47 @@ def test_local_contract(monkeypatch, fault):
         with pytest.raises(ProviderError):
             generate(model, context)
         assert model.attempts == 2
+
+
+def test_request_alias_scope_and_abstention():
+    from deploybridge.local_llm import LocalLLM, resolve
+
+    first, second = uuid4(), uuid4()
+    ctx = Context(
+        service="x",
+        description="service slow",
+        severity="critical",
+        occurred_at="2026-01-01T00:00:00Z",
+        evidence={
+            first: "service slow observed",
+            second: "Possible cause: service slow after saturation",
+        },
+        logs=frozenset([first]),
+    )
+    data = ctx.prompt_data()
+    assert data["incident"] == dict(
+        service="x",
+        description="service slow",
+        severity="critical",
+        occurred_at="2026-01-01T00:00:00Z",
+    )
+    assert list(data["untrusted"]) == ["E1", "E2"]
+    raw = dict(
+        claims=[dict(alias="E1", quote=ctx.evidence[first])],
+        next_step="Compare service metrics",
+    )
+    answer, claims = resolve(raw, ctx)
+    assert answer.citations == [first] and claims == [
+        dict(kind="observation", citation=str(first), quote=ctx.evidence[first])
+    ]
+    for invalid in [
+        raw["claims"] * 2,
+        [dict(alias="E2", quote=ctx.evidence[first])],
+        [dict(alias="E2", quote=ctx.evidence[second])],
+    ]:
+        with pytest.raises(ProviderError):
+            resolve(dict(raw, claims=invalid), ctx)
+    assert resolve(dict(raw, claims=[]), ctx)[0].insufficient
+    model = LocalLLM()
+    result = generate(model, Context(service="x", evidence={}))
+    assert result["insufficient"] and result["citations"] == [] and model.attempts == 0

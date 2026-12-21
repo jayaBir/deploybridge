@@ -179,6 +179,7 @@ def job(job_id: UUID, db: DB) -> Job:
 
 
 class Finding(Answer):
+    claims: list[dict[str, str]] = []
     model: str
     prompt: str
     embedding: str

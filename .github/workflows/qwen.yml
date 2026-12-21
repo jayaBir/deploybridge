@@ -25,7 +25,8 @@ jobs:
       - name: Prepare disposable PostgreSQL
         run: |
           python -m pip install uv==0.14.0
-          uv sync --frozen --python 3.12
+          uv sync --frozen --python 3.12 --extra local
+          python scripts/model.py
           python scripts/local_env.py
           echo 'services: {db: {ports: ["127.0.0.1:55439:5432"]}}' > "$RUNNER_TEMP/db.yaml"
           docker compose -f compose.yaml -f "$RUNNER_TEMP/db.yaml" up --wait db
@@ -34,13 +35,14 @@ jobs:
       - name: Smoke test then investigate synthetic incidents
         run: |
           free -m
+          export MINILM_DIR="$PWD/.tools/minilm"
           export LD_LIBRARY_PATH="$RUNNER_TEMP/cpu"
-          alias_name=$(uv run --frozen python -c 'from deploybridge.local_llm import MODEL; print(MODEL)')
+          alias_name=$(uv run --frozen --extra local python -c 'from deploybridge.local_llm import MODEL; print(MODEL)')
           "$RUNNER_TEMP/cpu/llama-server" -m "$RUNNER_TEMP/model.gguf" --alias "$alias_name" --host 127.0.0.1 --port 18081 -c 2048 -np 1 -t 2 -ngl 0 > "$RUNNER_TEMP/server.log" 2>&1 &
           export SERVER_PID=$!
           trap 'kill "$SERVER_PID" || true' EXIT
           curl -fsS --retry 25 --retry-delay 2 --retry-connrefused http://127.0.0.1:18081/health || { tail -20 "$RUNNER_TEMP/server.log"; exit 1; }
-          uv run --frozen python scripts/runner_review.py
+          uv run --frozen --extra local python scripts/runner_review.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: synthetic-qwen-review

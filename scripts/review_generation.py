@@ -29,7 +29,12 @@ def main():
             if supported("checkout timeout", body)
         }
         context = Context(
-            service="checkout", evidence=evidence if len(evidence) == 2 else {}
+            service="checkout",
+            description="checkout timeout",
+            severity="high",
+            occurred_at="2026-01-10T10:00:00Z",
+            logs=frozenset(k for k, v in evidence.items() if v.endswith("observed")),
+            evidence=evidence if len(evidence) == 2 else {},
         )
         provider = LocalLLM()
         start = time.monotonic()

@@ -34,6 +34,7 @@ jobs:
       - run: docker compose run --rm --no-deps test alembic downgrade base
       - run: docker compose run --rm --no-deps test alembic upgrade 0001
       - run: docker compose run --rm --no-deps test alembic upgrade 0002
+      - run: docker compose run --rm --no-deps test alembic upgrade 0004
       - run: docker compose run --rm --no-deps test alembic upgrade head
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test

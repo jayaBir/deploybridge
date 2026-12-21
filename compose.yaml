@@ -52,7 +52,6 @@ services:
         condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:?}
-      LOG_WINDOW_SECONDS: ${LOG_WINDOW_SECONDS:-1800}
       INVESTIGATION_MODE: ${INVESTIGATION_MODE:-simulation}
       WORKER_URL: postgresql+psycopg://db_worker:${WORKER_PASSWORD:?}@db/${DB_NAME:-bridge}
     command: ["python","-m","deploybridge.worker"]
