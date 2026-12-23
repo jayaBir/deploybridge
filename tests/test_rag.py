@@ -708,3 +708,54 @@ def test_graph_fenced_crash_and_reconciliation(monkeypatch):
     assert count_rows("comments") == 1
     assert dispatch_once(Crash()) == "completed"
     assert count_rows("comments") == count_rows("receipts") == 1
+
+
+def test_graph_manual_and_prompt_compatibility(monkeypatch):
+    from deploybridge.dispatch import dispatch_once
+    from deploybridge.investigate import authorized_evidence, collect_context
+    from deploybridge.orchestration import run_graph
+
+    upload()
+    upload(
+        "ambiguous.txt",
+        "checkout timeout reported but probes healthy",
+        kind="log",
+        observed_at="2026-01-10T10:00:00Z",
+    )
+    root = incident().removesuffix("/findings")
+    owner = uuid4()
+    lease = claim(owner)
+    item = collect_context(lease, owner)
+    context = authorized_evidence(lease, owner, item, Fixture())
+    assert context.occurred_at == "2026-01-10T10:00:00+00:00"
+    assert run_graph(lease, owner, Fixture())
+    assert status(root)["state"] == "manual_review"
+    assert count_rows("proposals") == 0 and dispatch_once() is None
+    assert count_rows("comments") == 0
+    with engine("MIGRATION_URL").connect() as db:
+        snapshot = db.scalar(text("select snapshot::text from a1.checkpoints"))
+        assert "checkout timeout" not in snapshot
+
+
+def test_graph_checkpoint_not_authority(monkeypatch):
+    from sqlalchemy.exc import DBAPIError
+
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(
+            text(
+                """update a1.checkpoints set snapshot=jsonb_set(snapshot,'{decision}',to_jsonb('approve'::text))"""
+            )
+        )
+    assert dispatch_once() is None
+    with (
+        pytest.raises(DBAPIError, match="invalid dispatch"),
+        engine("DISPATCH_URL").begin() as db,
+    ):
+        with engine("MIGRATION_URL").connect() as admin:
+            t, i = admin.execute(text("select tenant,incident from a1.flows")).one()
+        db.execute(text("select a1.advance(:t,:i,1,NULL,'send','{}')"), dict(t=t, i=i))
+    assert status(root)["state"] == "waiting"
+    assert count_rows("comments") == count_rows("decisions") == 0

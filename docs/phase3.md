@@ -36,3 +36,9 @@ The dispatcher holds a short row lock through each local recording transition. N
 ## Review boundaries
 
 Use the workflow history, exact proposal and finding to diagnose a denial. Check the current lead membership, proposal version, expiry and published evidence revision. Never patch a checkpoint or clear an uncertain operation to retry a send. Manual-review and needs-evidence states require operator follow-up. There is no automatic re-ingestion trigger, external reconciliation, production identity provider or tamper-proof archive in this slice.
+
+## Recorded walkthrough
+
+The [first hosted A1 demonstration](https://github.com/jayaBir/deploybridge/actions/runs/51277695644/job/158397445709) ran on Ubuntu 24.04 with CPython 3.12 and the locked wheel environment. Both proposal digests and incident IDs matched across the Compose restart. The approving replay completed with local receipt recording/cf3efd1c-6a0b-414b-91c3-59ce3baa07c7. The rejected incident had no operation or receipt. SQL checks confirmed one comment and one receipt across both cases. This was a simulated reviewer and ticket system.
+
+On the isolated local Compose bridge_test database the downgrade and upgrades through head, pytest -q and python scripts/evaluate.py passed. The original suite with the first nine A1 tests passed 76 tests. The two additional manual-review and checkpoint-authority tests passed in a targeted run. Windows application control blocked the local pytest launcher. The Windows CI job runs the offline suite separately. See the PR checks for the combined final run.

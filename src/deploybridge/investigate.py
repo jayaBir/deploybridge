@@ -116,9 +116,12 @@ def authorized_evidence(
 ) -> Context:
     with engine("WORKER_URL").begin() as db:
         scope(db, lease, owner)
-        if db.scalar(text("select id from bridge.context()")) != incident.id:
+        # Read the authoritative stored payload, preserving the Phase 2 prompt's
+        # UTC representation rather than reserializing a parsed datetime.
+        row = db.execute(text("select tenant,id,payload from bridge.context()")).first()
+        if not row or row.tenant != lease[0] or row.id != incident.id:
             raise ProviderError("lost_lease")
-        payload = incident.payload.model_dump(mode="json")
+        payload = row.payload
         service = payload["service"]
         query = payload["description"][:400]
         groups = []
