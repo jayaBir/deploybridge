@@ -28,3 +28,7 @@ Enforce unique delivery identity (tenant, source, event_id), intake key (tenant,
 ## Phase 3 relations
 
 Migration 0006 adds bridge.targets for the synthetic checkout mapping. The a1 schema keys flows by tenant and incident with a composite reference to the finding. Checkpoints and transition history reference the workflow. Proposals retain each immutable version. Decisions reference the exact proposal digest and principal. Outbox rows can reference only an approving decision and hold one unique operation per version. Comments and receipts form a tenant-scoped operation chain. Only transition functions can mutate these rows at runtime. History records local transition order. It is not an externally anchored audit log.
+
+## Phase 4
+
+Migration 0008 adds an optional all-or-none sandbox mapping to bridge.targets. The proposal trigger binds its target and random operation before digest computation. The approving outbox inherits that UUID. Forced-RLS a1.remote references the tenant and outbox operation, retaining a monotonic epoch, due time, irreversible posted_possible flag, sanitized fault and verified reference. The dispatcher uses definer routines only. Recording comments and receipts remain local. No credential or response body is stored in the new table.

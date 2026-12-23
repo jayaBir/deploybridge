@@ -47,3 +47,7 @@ The owner granted final independent engineering approval for implementation `3ef
 |Regression baseline|Windows, PostgreSQL, migration, wheel, lint, typing, Gitleaks, pip-audit and restart jobs|
 
 See the [operator guide](phase3.md) for recovery procedures. The scripted duty lead is a test identity. A live Jira or ServiceNow write is outside Phase 3.
+
+## Phase 4 integration gate
+
+Review [sandbox readiness](phase4.md) separately from engineering CI. Require authenticated concurrent ingress, destination and approval binding, scoped credentials, denial tests, fenced claims, rate limits, lost-response recovery, single internal POST and verified read-back in controlled HTTP and PostgreSQL. Retain all prior regression gates. Genuine acceptance remains open pending authorized personal Free site evidence, explicit owner permission for one exact action and independent remote verification including customer invisibility. Simulated receipts cannot satisfy this gate.

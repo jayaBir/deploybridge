@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from deploybridge.config import engine
 from deploybridge.connector import Recording, TicketConnector, Work
+from deploybridge.jsm import configured, remote_once
 from deploybridge.orchestration import InvalidCheckpoint, resume
 from deploybridge.providers import ProviderError
 
@@ -45,7 +46,11 @@ def dispatch_once(connector: TicketConnector = Recording()) -> str | None:
 def main() -> None:
     while True:
         try:
-            if dispatch_once():
+            local = dispatch_once()
+            connector = configured()
+            if connector and remote_once(connector):
+                continue
+            if local:
                 continue
         except Exception:
             logging.warning("dispatch iteration failed")

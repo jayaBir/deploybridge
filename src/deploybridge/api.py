@@ -2,16 +2,18 @@ import hmac
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -297,11 +299,11 @@ def workflow(key: UUID, db: DB) -> dict[str, Any]:
     return dict(
         fetch(
             db,
-            """select f.incident,f.version,f.state,f.failures,f.fault,o.state as operation_state,o.operation,r.reference,d.verdict,d.reason,d.actor,
+            """select f.incident,f.version,f.state,f.failures,f.fault,o.state as operation_state,o.operation,coalesce(r.reference,j.reference) as reference,j.fault as connector_fault,d.verdict,d.reason,d.actor,
         (select jsonb_agg(jsonb_build_object('state',h.state,'version',h.version,'time',h.created)
           order by seq) from a1.history h where h.tenant=f.tenant and h.incident=f.incident) as history
         from a1.flows f left join a1.outbox o using(tenant,incident,version)
-        left join a1.receipts r using(tenant,operation) left join a1.decisions d using(tenant,incident,version) where f.incident=:id""",
+        left join a1.remote j using(tenant,operation) left join a1.receipts r using(tenant,operation) left join a1.decisions d using(tenant,incident,version) where f.incident=:id""",
             key,
         )
     )
@@ -348,3 +350,66 @@ def decide(
         )
     response.status_code = 200 if result == "replay" else 201
     return {"status": result}
+
+
+@app.post("/v1/webhooks/{source_id}", status_code=202)
+async def webhook(source_id: str, request: Request, response: Response) -> Accepted:
+    # One provisioned relay. The source token resolves the registered tenant via
+    # bridge.identity(). Neither the relay name nor an event supplies a tenant.
+    key = os.getenv("MEADOWLINE_RELAY_KEY", "")
+    token = os.getenv("MEADOWLINE_SOURCE_TOKEN", "")
+    stamps = request.headers.getlist("X-Bridge-Time")
+    signatures = request.headers.getlist("X-Bridge-Signature")
+    denied = Problem(401, "invalid_webhook")
+    if (
+        source_id != "meadowline"
+        or len(key) < 32
+        or len(token) < 32
+        or key == token
+        or len(stamps) != 1
+        or len(signatures) != 1
+        or "x-tenant-id" in request.headers
+    ):
+        raise denied
+    stamp = stamps[0]
+    if not (stamp.isascii() and stamp.isdecimal() and len(stamp) == 10):
+        raise denied
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 32768:
+            raise Problem(413, "payload_too_large")
+        raw.extend(chunk)
+    expected = hmac.digest(
+        key.encode(), f"v1.{source_id}.{stamp}.".encode() + raw, "sha256"
+    ).hex()
+    if abs(time.time() - int(stamp)) > 300 or not hmac.compare_digest(
+        expected.encode(), signatures[0].encode()
+    ):
+        raise denied
+    try:
+        event = Event.model_validate_json(raw)
+    except ValidationError:
+        raise Problem(422, "invalid_request") from None
+    if event.source != "relay" or event.service != "checkout":
+        raise Problem(403, "source_denied")
+    accepted, replayed = await run_in_threadpool(
+        accept_webhook, token, event, request.state.id
+    )
+    response.status_code = 200 if replayed else 202
+    return accepted
+
+
+def accept_webhook(token: str, event: Event, request_id: UUID) -> tuple[Accepted, bool]:
+    with engine("API_URL").begin() as db:
+        db.execute(
+            text("select set_config('bridge.token',:token,true)"), {"token": token}
+        )
+        user = db.execute(text("select * from bridge.identity()")).one_or_none()
+        if (
+            not user
+            or user.role != "source"
+            or user.source != event.source
+            or str(user.tenant) != os.getenv("MEADOWLINE_TENANT")
+        ):
+            raise Problem(401, "invalid_webhook")
+        return accept(db, user.tenant, event, event.event_id, request_id)
