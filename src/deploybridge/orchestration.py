@@ -5,12 +5,13 @@ from typing import Any, Literal, cast
 from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import CheckpointMetadata
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 from sqlalchemy import Connection, text
 
 from deploybridge.config import engine
@@ -258,17 +259,19 @@ def resume(db: Connection, work: Work, connector: TicketConnector) -> str:
         saved: dict[str, Any] = dict(work.snap)
         config = settings(str(UUID(saved["thread"])))
         saver = InMemorySaver()
+        metadata = TypeAdapter(CheckpointMetadata).validate_python(saved["metadata"])
         cp = saved["checkpoint"]
         UUID(cp["id"])
         channels = cp["channel_values"]
         if (
             channels["incident"] != str(work.i)
             or channels["phase"] != "waiting"
-            or not isinstance(saved["metadata"], dict)
+            or metadata.get("source") != "loop"
+            or metadata.get("step", -1) < 0
             or not isinstance(cp["versions_seen"], dict)
         ):
             raise InvalidCheckpoint()
-        saver.put(config, cp, saved["metadata"], cp["channel_versions"])
+        saver.put(config, cp, metadata, cp["channel_versions"])
         with tracing_context(enabled=False):
             app = graph(saver, connector, dispatch=(db, work))
             if app.get_state(config).next != ("review",):

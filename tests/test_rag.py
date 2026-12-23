@@ -780,7 +780,9 @@ def next_a1():
     return "/v1/incidents/" + receipt.json()["incident_id"]
 
 
-@pytest.mark.parametrize("fault", ["missing", "malformed", "invalid_state"])
+@pytest.mark.parametrize(
+    "fault", ["missing", "malformed", "invalid_state", "invalid_metadata"]
+)
 def test_quarantine_does_not_starve(monkeypatch, fault):
     from deploybridge.dispatch import dispatch_once
 
@@ -790,6 +792,12 @@ def test_quarantine_does_not_starve(monkeypatch, fault):
         db.execute(text("update a1.proposals set expires=now()+interval '5 minutes'"))
         if fault == "missing":
             db.execute(text("delete from a1.checkpoints"))
+        elif fault == "invalid_metadata":
+            db.execute(
+                text(
+                    """update a1.checkpoints set snapshot=jsonb_set(snapshot,'{metadata,step}',to_jsonb('invalid_private_data'::text))"""
+                )
+            )
         elif fault == "malformed":
             db.execute(text("update a1.checkpoints set snapshot='{}'"))
         else:
