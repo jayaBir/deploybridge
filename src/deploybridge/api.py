@@ -286,8 +286,8 @@ def evidence(key: UUID, db: DB) -> Passage:
 class ReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
     version: int = Field(ge=1, strict=True)
-    digest: str = Field(pattern="^[0-9a-f]{64}$")
-    action: dict[str, Any]
+    digest: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
+    action: dict[str, Any] | None = None
     decision: Literal["approve", "reject", "revise"]
     reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
 
@@ -297,7 +297,7 @@ def workflow(key: UUID, db: DB) -> dict[str, Any]:
     return dict(
         fetch(
             db,
-            """select f.incident,f.version,f.state,o.operation,r.reference,d.verdict,d.reason,d.actor,
+            """select f.incident,f.version,f.state,f.failures,f.fault,o.state as operation_state,o.operation,r.reference,d.verdict,d.reason,d.actor,
         (select jsonb_agg(jsonb_build_object('state',h.state,'version',h.version,'time',h.created)
           order by seq) from a1.history h where h.tenant=f.tenant and h.incident=f.incident) as history
         from a1.flows f left join a1.outbox o using(tenant,incident,version)
@@ -323,6 +323,10 @@ def proposal(key: UUID, db: DB) -> dict[str, Any]:
 def decide(
     key: UUID, item: ReviewRequest, db: DB, response: Response
 ) -> dict[str, str]:
+    if (item.digest is None) != (item.action is None) or (
+        item.action is None and item.decision != "reject"
+    ):
+        raise Problem(422, "action_required")
     result = str(
         db.scalar(
             text(
@@ -332,7 +336,7 @@ def decide(
                 id=key,
                 v=item.version,
                 digest=item.digest,
-                action=json.dumps(item.action),
+                action=json.dumps(item.action) if item.action is not None else None,
                 choice=item.decision,
                 reason=item.reason,
             ),

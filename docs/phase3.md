@@ -27,7 +27,7 @@ Default Compose still runs the Phase 1 simulation. The A1 overlay enables a loca
 
 ## Recovery and migration
 
-Bootstrap local roles before upgrading. Migration 0006 follows 0005. It preserves existing incidents and findings and adds the A1 schema, target configuration and lead role. The local seed maps only tenant A checkout. The isolated CI database exercises downgrade to base, upgrades through 0001, 0002, 0004 and 0005, then head and reseeding. Downgrading 0006 removes A1 records, mappings and lead memberships. Stop services and back up the full database and role configuration before downgrade. Restore the matching snapshot and binaries for recovery. Existing Phase 2 incidents are not automatically proposed.
+Bootstrap local roles before upgrading. Migration 0006 follows 0005. It preserves existing incidents and findings and adds the A1 schema, target configuration and lead role. The local seed maps only tenant A checkout. The isolated CI database exercises downgrade to base, upgrades through 0001, 0002, 0004, 0005 and 0006, then head and reseeding. Downgrading 0006 removes A1 records, mappings and lead memberships. Stop services and back up the full database and role configuration before downgrade. Restore the matching snapshot and binaries for recovery. Existing Phase 2 incidents are not automatically proposed.
 
 Analysis recovers by recomputation under a new epoch until the atomic finding and checkpoint commit. LangGraph uses an invocation-local InMemorySaver as a buffer. The worker persists the native checkpoint including channel values, versions, metadata and thread ID in PostgreSQL at the interrupt. Raw evidence remains outside the graph state. Approval waiting requires no lease. The dispatcher reconstructs the review node from that checkpoint and supplies Command(resume=...) from a locked domain row. Revisions reuse the incident-level interrupt. The current immutable proposal, digest and decision are always resolved again by PostgreSQL.
 
@@ -42,3 +42,19 @@ Use the workflow history, exact proposal and finding to diagnose a denial. Check
 The [first hosted A1 demonstration](https://github.com/jayaBir/deploybridge/actions/runs/51277695644/job/158397445709) ran on Ubuntu 24.04 with CPython 3.12 and the locked wheel environment. Both proposal digests and incident IDs matched across the Compose restart. The approving replay completed with local receipt recording/cf3efd1c-6a0b-414b-91c3-59ce3baa07c7. The rejected incident had no operation or receipt. SQL checks confirmed one comment and one receipt across both cases. This was a simulated reviewer and ticket system.
 
 On the isolated local Compose bridge_test database the downgrade and upgrades through head, pytest -q and python scripts/evaluate.py passed. The original suite with the first nine A1 tests passed 76 tests. The two additional manual-review and checkpoint-authority tests passed in a targeted run. Windows application control blocked the local pytest launcher. The Windows CI job runs the offline suite separately. See the PR checks for the combined final run.
+
+## Dispatch isolation and safe closure (0007)
+
+Read GET /v1/incidents/{id}/workflow for state, version, failures, fault, operation and operation_state. Each dispatcher locks a workflow before starting a savepoint. A failed graph attempt rolls back all work inside the savepoint, including a tentative local recording. The dispatcher keeps the lock while it commits the failure classification. A missing or invalid checkpoint or invalid graph state routes directly to manual_review with invalid_checkpoint. Other recoverable exceptions get one retry at lower priority. The second failure routes to manual_review with dispatch_failure. A successful transition clears the transient counter. If the database itself is unavailable, the loop logs a fixed warning and backs off. No per-row fault can be recorded until the database is writable again.
+
+For a quarantined pending send, the outbox is blocked. Inspect the authorized decision and operation history before intervention. **Never reset an uncertain operation to pending or approved.** If operation_state is uncertain, preserve its ID and recorded data. A trusted database operator must verify the original tenant, incident, proposal version and operation, restore the matching waiting checkpoint from a known-good backup under the workflow lock, and return only that quarantined workflow to uncertain for reconciliation. Check the matching receipt and single comment. Without reliable evidence leave the workflow isolated. There is no runtime repair endpoint or automatic resend.
+
+When evidence becomes inaccessible, the proposal and finding remain hidden. A duty lead can close a still-waiting proposal using only the current workflow version. For example, send the following JSON to POST /v1/incidents/{id}/decisions with the lead credential.
+
+```json
+{"version":1,"decision":"reject","reason":"Evidence access withdrawn"}
+```
+
+Use the actual version from the status response. Never paste revoked evidence into a reason. The server binds the stored digest and records rejection without exposing the comment. Approval and revision still require the exact action and digest plus accessible evidence.
+
+Migration 0007 follows 0006. Apply it with the existing Alembic migration role before deploying these API and dispatcher changes. Downgrade removes the failure fields and reinstates the previous transition routines. It leaves manual-review states closed and does not turn uncertainty into a pending send. Preserve a trusted backup before rollback.

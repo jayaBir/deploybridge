@@ -333,3 +333,23 @@ def test_previous_generation_regressions():
             logs=frozenset([log_id]) if log_id in evidence else frozenset(),
         )
         assert (assess(context) is None) == (label == "answerable"), service
+
+
+def test_dispatch_loop_sanitizes_iteration_failure(monkeypatch, caplog):
+    from deploybridge import dispatch
+
+    calls = []
+
+    def iteration():
+        calls.append(None)
+        if len(calls) == 1:
+            raise RuntimeError("private diagnostic payload")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(dispatch, "dispatch_once", iteration)
+    monkeypatch.setattr(dispatch.time, "sleep", lambda _: None)
+    with pytest.raises(KeyboardInterrupt):
+        dispatch.main()
+    assert len(calls) == 2
+    assert "private diagnostic payload" not in caplog.text
+    assert "dispatch iteration failed" in caplog.text

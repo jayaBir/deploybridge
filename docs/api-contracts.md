@@ -43,6 +43,8 @@ Use the existing signed-in bearer roles. The optional Compose A1 overlay additio
 |---|---|
 |GET /v1/incidents/{id}/workflow|Reader, manager or lead. Returns the current state, version, decision identity and reason, ordered transitions, operation and receipt reference.|
 |GET /v1/incidents/{id}/proposal|Returns version, digest and action when the finding remains visible.|
-|POST /v1/incidents/{id}/decisions|Echo the complete proposal unchanged and add decision and a nonblank reason up to 500 characters. A lead may approve or reject. A manager may revise with the reason Review requested or Escalate for review.|
+|POST /v1/incidents/{id}/decisions|For approval or revision, echo the complete proposal unchanged. Supply decision and a nonblank reason up to 500 characters. A lead may approve or reject. A manager may revise with the reason Review requested or Escalate for review.|
 
 The digest covers the PostgreSQL UTF-8 jsonb text representation of the schema-1 action including incident, expiry, destination, comment body and version. Echo the server digest. Approval expires 30 minutes after proposal creation. The incident and proposal version identify an immutable decision. Identical decision replay returns 200, first decision 201, changed choice or reason 409, stale or mismatched proposal 412, expired version 409, invalid input 422, forbidden role 403 and inaccessible resource 404. A revision cancels pending dispatch and creates a new immutable proposal requiring fresh approval. Rejection and dispatch are asynchronous. Poll workflow status.
+
+The workflow response includes failures, fault and operation_state. A duty lead may reject a waiting proposal with version, decision and reason alone. The server resolves the immutable digest while holding the workflow lock. If action and digest are provided, both must match. Omitting only one field, or omitting either for approve or revise, returns 422. This path does not grant access to a hidden proposal.

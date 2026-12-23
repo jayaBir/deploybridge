@@ -247,22 +247,48 @@ def run_graph(
     )
 
 
+class InvalidCheckpoint(Exception):
+    """Checkpoint shape or graph position cannot safely be restored."""
+
+
 def resume(db: Connection, work: Work, connector: TicketConnector) -> str:
     # Restore the committed pre-interrupt channel versions. The review node
     # replays only the interrupt, with a signal from the locked workflow row.
-    saved: dict[str, Any] = dict(work.snap)
-    config = settings(saved["thread"])
-    saver = InMemorySaver()
-    cp = saved["checkpoint"]
-    if (
-        cp["channel_values"]["incident"] != str(work.i)
-        or cp["channel_values"]["phase"] != "waiting"
-    ):
-        raise RuntimeError("checkpoint mismatch")
-    saver.put(config, cp, saved["metadata"], cp["channel_versions"])
+    try:
+        saved: dict[str, Any] = dict(work.snap)
+        config = settings(str(UUID(saved["thread"])))
+        saver = InMemorySaver()
+        cp = saved["checkpoint"]
+        UUID(cp["id"])
+        channels = cp["channel_values"]
+        if (
+            channels["incident"] != str(work.i)
+            or channels["phase"] != "waiting"
+            or not isinstance(saved["metadata"], dict)
+            or not isinstance(cp["versions_seen"], dict)
+        ):
+            raise InvalidCheckpoint()
+        saver.put(config, cp, saved["metadata"], cp["channel_versions"])
+        with tracing_context(enabled=False):
+            app = graph(saver, connector, dispatch=(db, work))
+            if app.get_state(config).next != ("review",):
+                raise InvalidCheckpoint()
+    except (ValueError, AttributeError, KeyError, TypeError) as exc:
+        raise InvalidCheckpoint() from exc
     with tracing_context(enabled=False):
-        app = graph(saver, connector, dispatch=(db, work))
-        if app.get_state(config).next != ("review",):
-            raise RuntimeError("invalid resume node")
         result = app.invoke(Command(resume=work.step), config)
-    return State.model_validate(result).phase
+    phase = State.model_validate(result).phase
+    if (
+        phase
+        not in {
+            "completed",
+            "blocked",
+            "expired",
+            "rejected",
+            "manual_review",
+            "uncertain",
+        }
+        or phase == work.step
+    ):
+        raise InvalidCheckpoint()
+    return phase
