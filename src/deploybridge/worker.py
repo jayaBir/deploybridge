@@ -30,9 +30,13 @@ def run_once(owner: UUID) -> bool:
     lease = claim(owner)
     if not lease:
         return False
-    if os.getenv("INVESTIGATION_MODE") == "rag":
+    if os.getenv("INVESTIGATION_MODE") in ("rag", "a1"):
         from deploybridge.investigate import investigate
 
+        if os.getenv("INVESTIGATION_MODE") == "a1":
+            from deploybridge.orchestration import run_graph
+
+            investigate = run_graph
         try:
             if os.getenv("GENERATION_PROVIDER") == "llama-local":
                 from deploybridge.local_llm import LocalLLM

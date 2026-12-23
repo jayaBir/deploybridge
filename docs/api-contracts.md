@@ -34,3 +34,17 @@ The [implemented API](rag.md) accepts bounded JSON text and runs ingestion inlin
 ## Phase 2 findings
 
 GET /v1/incidents/{id}/findings exposes claims with kind (observation or hypothesis), quote and citation (chunk UUID). The top-level citations array lists the distinct selected chunks. Resolve them via GET /v1/evidence/{id} for version and offsets. A finding with any inaccessible citation returns 404. Aliases do not cross the model boundary into the API. Historical findings without claim mappings return an empty claims list. New investigation abstentions have insufficient=true, review_required=true, an abstention_reason code and empty claims, probable_causes and citations. The evidence-policy-v3 model marker means no inference ran. A model-selected abstention or exhausted validation retains actual model identity and token usage. Legacy findings default to review_required=false and abstention_reason=null. The flag requests human review without assigning a reviewer or implying that review occurred. Operational failures continue through job retry handling and do not publish an evidence verdict.
+
+## A1 implemented local API
+
+Use the existing signed-in bearer roles. The optional Compose A1 overlay additionally requires X-A1-Signature on POST /v1/incidents. Supply lowercase HMAC-SHA256 hex over the canonical event encoded as UTF-8, with sorted JSON keys, compact separators and UTC ISO timestamp with offset. The shared development key is generated locally. The signature is an additional demonstration check. Production webhook protocols are outside this scope.
+
+|Method and path|Semantics|
+|---|---|
+|GET /v1/incidents/{id}/workflow|Reader, manager or lead. Returns the current state, version, decision identity and reason, ordered transitions, operation and receipt reference.|
+|GET /v1/incidents/{id}/proposal|Returns version, digest and action when the finding remains visible.|
+|POST /v1/incidents/{id}/decisions|For approval or revision, echo the complete proposal unchanged. Supply decision and a nonblank reason up to 500 characters. A lead may approve or reject. A manager may revise with the reason Review requested or Escalate for review.|
+
+The digest covers the PostgreSQL UTF-8 jsonb text representation of the schema-1 action including incident, expiry, destination, comment body and version. Echo the server digest. Approval expires 30 minutes after proposal creation. The incident and proposal version identify an immutable decision. Identical decision replay returns 200, first decision 201, changed choice or reason 409, stale or mismatched proposal 412, expired version 409, invalid input 422, forbidden role 403 and inaccessible resource 404. A revision cancels pending dispatch and creates a new immutable proposal requiring fresh approval. Rejection and dispatch are asynchronous. Poll workflow status.
+
+The workflow response includes failures, fault and operation_state. A duty lead may reject a waiting proposal with version, decision and reason alone. The server resolves the immutable digest while holding the workflow lock. If action and digest are provided, both must match. Omitting only one field, or omitting either for approve or revise, returns 422. This path does not grant access to a hidden proposal.

@@ -424,3 +424,552 @@ def test_safe_review_persistence(monkeypatch, failure):
     assert claim(uuid4()) is None
     with engine("MIGRATION_URL").connect() as db:
         assert db.scalar(text("select count(*) from bridge.citations")) == 0
+
+
+def start_a1(monkeypatch, missing=False):
+    monkeypatch.setenv("INVESTIGATION_MODE", "a1")
+    if not missing:
+        upload(content="Possible cause: checkout timeout after queue saturation")
+        upload(
+            "a.txt",
+            "checkout timeout observed",
+            kind="log",
+            observed_at="2026-01-10T10:00:00Z",
+        )
+    root = incident().removesuffix("/findings")
+    replay = client.post(
+        "/v1/incidents",
+        headers=auth("A_SOURCE"),
+        json=dict(
+            source="relay",
+            event_id="rag",
+            service="checkout",
+            severity="high",
+            description="checkout timeout",
+            occurred_at="2026-01-10T10:00:00Z",
+        ),
+    )
+    assert (
+        replay.status_code == 200
+        and replay.json()["incident_id"] == root.split("/")[-1]
+    )
+    assert run_once(uuid4())
+    assert claim(uuid4()) is None
+    return root
+
+
+def status(root):
+    r = client.get(root + "/workflow", headers=auth("A_READER"))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def action(root):
+    r = client.get(root + "/proposal", headers=auth("A_LEAD"))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def decision(root, p, choice="approve", who="A_LEAD", note="Reviewed evidence"):
+    return client.post(
+        root + "/decisions",
+        headers=auth(who),
+        json=dict(**p, decision=choice, reason=note),
+    )
+
+
+def count_rows(table):
+    with engine("MIGRATION_URL").connect() as db:
+        return db.scalar(text("select count(*) from a1." + table))
+
+
+def test_graph_restart_competition(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    assert status(root)["state"] == "waiting"
+    assert count_rows("checkpoints") == 1
+    assert dispatch_once() is None and count_rows("comments") == 0
+    for key in ("API_URL", "WORKER_URL", "DISPATCH_URL"):
+        engine(key).dispose()
+    p = action(root)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda _: decision(root, p).status_code, range(3)))
+        assert sorted(results) == [200, 200, 201], results
+        assert count_rows("decisions") == count_rows("outbox") == 1
+        assert decision(root, p, "reject").status_code == 409
+        assert count_rows("comments") == 0
+        assert "uncertain" in list(pool.map(lambda _: dispatch_once(), range(3)))
+        engine("DISPATCH_URL").dispose()
+        list(pool.map(lambda _: dispatch_once(), range(3)))
+    assert count_rows("comments") == count_rows("receipts") == 1
+    row = status(root)
+    assert row["reference"] == "recording/" + row["operation"]
+    assert [x["state"] for x in row["history"]] == [
+        "waiting",
+        "approved",
+        "uncertain",
+        "completed",
+    ]
+    assert decision(root, p).status_code == 200 and dispatch_once() is None
+
+
+def test_graph_denial_and_rejection(monkeypatch):
+    from sqlalchemy.exc import ProgrammingError
+
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    p = action(root)
+    for endpoint in ("/workflow", "/proposal"):
+        assert client.get(root + endpoint, headers=auth("B_MANAGER")).status_code == 404
+        assert client.get(root + endpoint).status_code == 401
+    for who in ("A_SOURCE", "A_MANAGER", "A_READER", "B_MANAGER"):
+        assert decision(root, p, who=who).status_code == 403
+    for setting in ("API_URL", "WORKER_URL", "DISPATCH_URL"):
+        with pytest.raises(ProgrammingError), engine(setting).begin() as db:
+            db.execute(text("select snapshot from a1.checkpoints"))
+        if setting != "API_URL":
+            with pytest.raises(ProgrammingError), engine(setting).begin() as db:
+                db.execute(
+                    text(
+                        "select a1.review(gen_random_uuid(),1,'x','{}','approve','yes')"
+                    )
+                )
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(
+            text(
+                "update bridge.memberships set role='lead' where token_hash=encode(sha256(convert_to(:token,'UTF8')),'hex')"
+            ),
+            dict(token=os.environ["TOKEN_B_READER"]),
+        )
+    try:
+        assert decision(root, p, who="B_READER").status_code == 404
+    finally:
+        with engine("MIGRATION_URL").begin() as db:
+            db.execute(
+                text(
+                    "update bridge.memberships set role='reader' where token_hash=encode(sha256(convert_to(:token,'UTF8')),'hex')"
+                ),
+                dict(token=os.environ["TOKEN_B_READER"]),
+            )
+    for key, value in [
+        ("body", "modified"),
+        ("destination", "other"),
+        ("expires", "2099-01-01"),
+    ]:
+        assert (
+            decision(root, {**p, "action": {**p["action"], key: value}}).status_code
+            == 412
+        )
+    assert decision(root, {**p, "digest": "0" * 64}).status_code == 412
+    assert decision(root, p, "reject", note="No authority").status_code == 201
+    assert decision(root, p).status_code == 409
+    assert dispatch_once() == "rejected" and status(root)["state"] == "rejected"
+    assert count_rows("outbox") == count_rows("comments") == 0
+    with engine("MIGRATION_URL").connect() as db:
+        assert db.scalar(text("select reason from a1.decisions")) == "No authority"
+
+
+def test_graph_revision_and_self_denial(monkeypatch):
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    old = action(root)
+    assert decision(root, old).status_code == 201
+    assert (
+        decision(root, old, "revise", "A_MANAGER", "Review requested").status_code
+        == 201
+    )
+    p = action(root)
+    assert (
+        p["version"] == 2
+        and p["digest"] != old["digest"]
+        and p["action"]["body"] != old["action"]["body"]
+    )
+    assert decision(root, old).status_code == 412
+    assert dispatch_once() is None and count_rows("comments") == 0
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(
+            text(
+                "update bridge.memberships set role='lead' where token_hash=encode(sha256(convert_to(:token,'UTF8')),'hex')"
+            ),
+            dict(token=os.environ["TOKEN_A_MANAGER"]),
+        )
+    try:
+        assert decision(root, p, who="A_MANAGER").status_code == 403
+    finally:
+        with engine("MIGRATION_URL").begin() as db:
+            db.execute(
+                text(
+                    "update bridge.memberships set role='manager' where token_hash=encode(sha256(convert_to(:token,'UTF8')),'hex')"
+                ),
+                dict(token=os.environ["TOKEN_A_MANAGER"]),
+            )
+    assert decision(root, p).status_code == 201
+    assert dispatch_once() == "uncertain"
+    engine("DISPATCH_URL").dispose()
+    assert dispatch_once() == "completed"
+    assert dispatch_once() is None
+    with engine("MIGRATION_URL").connect() as db:
+        assert db.scalars(text("select body from a1.comments")).all() == [
+            p["action"]["body"]
+        ]
+
+
+@pytest.mark.parametrize(
+    "failure", ["expire", "expired_after", "revoke", "role", "missing"]
+)
+def test_graph_blocked(monkeypatch, failure):
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch, missing=failure == "missing")
+    if failure == "missing":
+        assert status(root)["state"] == "needs_evidence"
+        assert client.get(root + "/proposal", headers=auth()).status_code == 404
+        assert dispatch_once() is None and count_rows("comments") == 0
+        return
+    p = action(root)
+    if failure != "expire":
+        assert decision(root, p).status_code == 201
+    if failure in ("expire", "expired_after"):
+        with engine("MIGRATION_URL").begin() as db:
+            db.execute(
+                text("update a1.proposals set expires=now()-interval '1 minute'")
+            )
+        if failure == "expire":
+            assert decision(root, p).status_code == 409
+        assert dispatch_once() == "expired"
+    if failure == "revoke":
+        assert upload(acl="manager").status_code == 201
+        assert (
+            client.get(root + "/proposal", headers=auth("A_READER")).status_code == 404
+        )
+        assert dispatch_once() == "blocked"
+    if failure == "role":
+        with engine("MIGRATION_URL").begin() as db:
+            db.execute(
+                text("update bridge.memberships set role='reader' where role='lead'")
+            )
+        try:
+            assert dispatch_once() == "blocked"
+        finally:
+            with engine("MIGRATION_URL").begin() as db:
+                db.execute(
+                    text(
+                        "update bridge.memberships set role='lead' where token_hash=encode(sha256(convert_to(:token,'UTF8')),'hex')"
+                    ),
+                    dict(token=os.environ["TOKEN_A_LEAD"]),
+                )
+    assert count_rows("comments") == count_rows("receipts") == 0
+
+
+def test_graph_fenced_crash_and_reconciliation(monkeypatch):
+    from deploybridge.connector import Recording
+    from deploybridge.dispatch import dispatch_once
+    from deploybridge.orchestration import run_graph
+    from deploybridge.providers import ProviderError
+    from deploybridge.worker import transition
+
+    upload(content="Possible cause: checkout timeout after overload")
+    upload(
+        "a.txt",
+        "checkout timeout observed",
+        kind="log",
+        observed_at="2026-01-10T10:00:00Z",
+    )
+    root = incident().removesuffix("/findings")
+    owner = uuid4()
+    lease = claim(owner)
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(text("update bridge.jobs set expires=now()"))
+    assert not run_graph(lease, owner, Fixture())
+    assert claim(owner) is None
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(text("update bridge.jobs set due=now()"))
+    fresh = claim(owner)
+    assert fresh[2] > lease[2] and not transition(lease, owner, "complete")
+    assert not run_graph(lease, owner, Fixture())
+    assert count_rows("flows") == 0
+    assert run_graph(fresh, owner, Fixture())
+    assert decision(root, action(root)).status_code == 201
+
+    class Crash(Recording):
+        def execute_approved(self, *args):
+            super().execute_approved(*args)
+            raise ProviderError("crash")
+
+    with pytest.raises(ProviderError, match="crash"):
+        dispatch_once(Crash())
+    assert count_rows("comments") == 0 and status(root)["state"] == "approved"
+    assert dispatch_once() == "uncertain" and count_rows("receipts") == 0
+    assert count_rows("comments") == 1
+    assert dispatch_once(Crash()) == "completed"
+    assert count_rows("comments") == count_rows("receipts") == 1
+
+
+def test_graph_manual_and_prompt_compatibility(monkeypatch):
+    from deploybridge.dispatch import dispatch_once
+    from deploybridge.investigate import authorized_evidence, collect_context
+    from deploybridge.orchestration import run_graph
+
+    upload()
+    upload(
+        "ambiguous.txt",
+        "checkout timeout reported but probes healthy",
+        kind="log",
+        observed_at="2026-01-10T10:00:00Z",
+    )
+    root = incident().removesuffix("/findings")
+    owner = uuid4()
+    lease = claim(owner)
+    item = collect_context(lease, owner)
+    context = authorized_evidence(lease, owner, item, Fixture())
+    assert context.occurred_at == "2026-01-10T10:00:00+00:00"
+    assert run_graph(lease, owner, Fixture())
+    assert status(root)["state"] == "manual_review"
+    assert count_rows("proposals") == 0 and dispatch_once() is None
+    assert count_rows("comments") == 0
+    with engine("MIGRATION_URL").connect() as db:
+        snapshot = db.scalar(text("select snapshot::text from a1.checkpoints"))
+        assert "checkout timeout" not in snapshot
+
+
+def test_graph_checkpoint_not_authority(monkeypatch):
+    from sqlalchemy.exc import DBAPIError
+
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(
+            text(
+                """update a1.checkpoints set snapshot=jsonb_set(snapshot,'{decision}',to_jsonb('approve'::text))"""
+            )
+        )
+    assert dispatch_once() is None
+    with (
+        pytest.raises(DBAPIError, match="invalid dispatch"),
+        engine("DISPATCH_URL").begin() as db,
+    ):
+        with engine("MIGRATION_URL").connect() as admin:
+            t, i = admin.execute(text("select tenant,incident from a1.flows")).one()
+        db.execute(text("select a1.advance(:t,:i,1,NULL,'send','{}')"), dict(t=t, i=i))
+    assert status(root)["state"] == "waiting"
+    assert count_rows("comments") == count_rows("decisions") == 0
+
+
+def next_a1():
+    key = str(uuid4())
+    receipt = client.post(
+        "/v1/incidents",
+        headers={**auth("A_SOURCE"), "Idempotency-Key": key},
+        json=dict(
+            source="relay",
+            event_id=key,
+            service="checkout",
+            severity="high",
+            description="checkout timeout",
+            occurred_at="2026-01-10T10:00:00Z",
+        ),
+    )
+    assert receipt.status_code == 202
+    assert run_once(uuid4())
+    return "/v1/incidents/" + receipt.json()["incident_id"]
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing", "malformed", "invalid_state", "invalid_metadata"]
+)
+def test_quarantine_does_not_starve(monkeypatch, fault):
+    from deploybridge.dispatch import dispatch_once
+
+    bad = start_a1(monkeypatch)
+    assert decision(bad, action(bad)).status_code == 201
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(text("update a1.proposals set expires=now()+interval '5 minutes'"))
+        if fault == "missing":
+            db.execute(text("delete from a1.checkpoints"))
+        elif fault == "invalid_metadata":
+            db.execute(
+                text(
+                    """update a1.checkpoints set snapshot=jsonb_set(snapshot,'{metadata,step}',to_jsonb('invalid_private_data'::text))"""
+                )
+            )
+        elif fault == "malformed":
+            db.execute(text("update a1.checkpoints set snapshot='{}'"))
+        else:
+            db.execute(
+                text("""update a1.checkpoints set snapshot=jsonb_set(snapshot,
+              '{checkpoint,channel_values,phase}',to_jsonb('invalid_private_data'::text))""")
+            )
+    good = next_a1()
+    assert decision(good, action(good)).status_code == 201
+    assert dispatch_once() == "manual_review"
+    assert count_rows("comments") == 0
+    info = status(bad)
+    assert info["state"] == "manual_review" and info["operation_state"] == "blocked"
+    assert info["fault"] == "invalid_checkpoint" and "invalid_private_data" not in str(
+        info
+    )
+    assert dispatch_once() == "uncertain"
+    assert dispatch_once() == "completed" and status(good)["reference"]
+    assert dispatch_once() is None and count_rows("comments") == 1
+
+
+def test_quarantine_rollback_and_retry_limit(monkeypatch):
+    from deploybridge.connector import Recording
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    assert decision(root, action(root)).status_code == 201
+
+    class Broken(Recording):
+        def execute_approved(self, *args):
+            super().execute_approved(*args)
+            raise RuntimeError("private failure details")
+
+    assert dispatch_once(Broken()) == "retry"
+    assert count_rows("comments") == 0 and status(root)["failures"] == 1
+    good = next_a1()
+    assert decision(good, action(good)).status_code == 201
+    assert dispatch_once() == "uncertain"
+    assert status(good)["operation_state"] == "uncertain"
+    assert dispatch_once() == "completed"
+    assert dispatch_once(Broken()) == "manual_review"
+    assert dispatch_once() is None
+    info = status(root)
+    assert info["failures"] == 2 and info["fault"] == "dispatch_failure"
+    assert "private failure details" not in str(info)
+    assert count_rows("comments") == count_rows("receipts") == 1
+
+
+def test_quarantine_uncertain_recovery(monkeypatch):
+    from deploybridge.connector import Recording
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    assert decision(root, action(root)).status_code == 201
+    assert dispatch_once() == "uncertain"
+    op = status(root)["operation"]
+    with engine("MIGRATION_URL").begin() as db:
+        snapshot = db.scalar(
+            text("select snapshot::text from a1.checkpoints where phase='waiting'")
+        )
+        db.execute(
+            text("update a1.checkpoints set snapshot='{}' where phase='waiting'")
+        )
+    assert dispatch_once() == "manual_review"
+    assert dispatch_once() is None
+    info = status(root)
+    assert info["operation"] == op and info["operation_state"] == "uncertain"
+    assert count_rows("receipts") == 0 and count_rows("comments") == 1
+    with engine("MIGRATION_URL").begin() as db:
+        db.execute(
+            text(
+                "update a1.checkpoints set snapshot=cast(:s as jsonb) where phase='waiting'"
+            ),
+            dict(s=snapshot),
+        )
+        db.execute(
+            text("update a1.flows set state='uncertain' where state='manual_review'")
+        )
+
+    class ReconcileOnly(Recording):
+        def execute_approved(self, *args):
+            pytest.fail("uncertain operation must never be resent")
+
+    assert dispatch_once(ReconcileOnly()) == "completed"
+    assert status(root)["reference"] == "recording/" + op
+    assert count_rows("comments") == count_rows("receipts") == 1
+
+
+def test_reject_without_revoked_payload(monkeypatch):
+    from deploybridge.dispatch import dispatch_once
+
+    root = start_a1(monkeypatch)
+    original = action(root)
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError), engine("API_URL").begin() as db:
+        db.execute(
+            text(
+                "select a1.review_0006(gen_random_uuid(),1,NULL,NULL,'approve','test')"
+            )
+        )
+    assert upload(acl="manager").status_code == 201
+    assert client.get(root + "/proposal", headers=auth("A_LEAD")).status_code == 404
+    assert client.get(root + "/findings", headers=auth("A_LEAD")).status_code == 404
+    assert decision(root, original).status_code == 403
+    assert (
+        decision(root, original, "revise", "A_MANAGER", "Review requested").status_code
+        == 403
+    )
+    assert decision(root, {"version": 1}).status_code == 422
+    assert decision(root, {"version": 2}, "reject").status_code == 412
+    for role in ["A_READER", "A_SOURCE", "A_MANAGER", "B_MANAGER"]:
+        assert decision(root, {"version": 1}, "reject", role).status_code == 403
+    for code in [201, 200]:
+        response = decision(
+            root,
+            {"version": status(root)["version"]},
+            "reject",
+            note="Access withdrawn",
+        )
+        assert response.status_code == code and set(response.json()) == {"status"}
+    assert dispatch_once() == "rejected"
+    assert "queue saturation" not in str(status(root))
+    assert count_rows("comments") == count_rows("outbox") == 0
+    with engine("MIGRATION_URL").connect() as db:
+        assert db.scalar(text("select digest from a1.decisions")) == original["digest"]
+
+
+@pytest.mark.parametrize("tamper", ["body", "summary", "causes", "citation"])
+def test_worker_cannot_substitute_comment(monkeypatch, tamper):
+    from sqlalchemy.exc import IntegrityError
+
+    import deploybridge.orchestration as module
+    from deploybridge.connector import Recording
+    from deploybridge.orchestration import run_graph
+
+    upload(content="Possible cause: checkout timeout after queue saturation")
+    upload(
+        "events.txt",
+        "checkout timeout observed",
+        kind="log",
+        observed_at="2026-01-10T10:00:00Z",
+    )
+    root = incident().removesuffix("/findings")
+    owner = uuid4()
+    lease = claim(owner)
+    prepare = Recording.prepare_action
+    publish = module.publishable
+
+    def unsupported(self, ticket, answer):
+        action = prepare(self, ticket, answer)
+        if tamper == "body":
+            action.body = "Unverified incident claim"
+        elif tamper == "citation":
+            action.body = (
+                action.body.split("Evidence:")[0] + "Evidence: " + str(uuid4())
+            )
+        return action
+
+    def corrupt(*args):
+        result = publish(*args)
+        if tamper == "summary":
+            result["summary"] = "Unverified incident claim"
+        if tamper == "causes":
+            result["probable_causes"] = ["Possible cause: invented"]
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Recording, "prepare_action", unsupported)
+        patch.setattr(module, "publishable", corrupt)
+        with pytest.raises(IntegrityError, match="comment does not match finding"):
+            run_graph(lease, owner, Fixture())
+    assert count_rows("proposals") == count_rows("flows") == count_rows("comments") == 0
+    assert run_graph(lease, owner, Fixture())
+    assert "queue saturation" in action(root)["action"]["body"]

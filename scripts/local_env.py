@@ -7,7 +7,13 @@ if __name__ == "__main__":
     if Path(".env").exists():
         existing = Path(".env").read_text().splitlines()
         with Path(".env").open("a", encoding="ascii") as f:
-            for key in ("TOKEN_A_MANAGER", "TOKEN_B_MANAGER"):
+            for key in (
+                "TOKEN_A_MANAGER",
+                "TOKEN_B_MANAGER",
+                "TOKEN_A_LEAD",
+                "DISPATCH_PASSWORD",
+                "A1_SIGNING_KEY",
+            ):
                 if not any(line.startswith(key + "=") for line in existing):
                     f.write(f"\n{key}={secrets.token_hex(32)}\n")
         raise SystemExit(0)
@@ -15,6 +21,9 @@ if __name__ == "__main__":
         f.write("APP_ENV=development\n")
         for key in (
             "ADMIN_PASSWORD",
+            "DISPATCH_PASSWORD",
+            "A1_SIGNING_KEY",
+            "TOKEN_A_LEAD",
             "API_PASSWORD",
             "WORKER_PASSWORD",
             "TOKEN_A_MANAGER",

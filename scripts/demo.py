@@ -22,11 +22,12 @@ body = dict(
 )
 
 
-def call(path, who="A_SOURCE", event=None):
+def call(path, who="A_SOURCE", event=None, extra=None):
     req = urllib.request.Request(
         base + path,
         data=None if event is None else json.dumps(event).encode(),
         headers={
+            **(extra or {}),
             "Authorization": "Bearer " + env["TOKEN_" + who],
             "Content-Type": "application/json",
             "Idempotency-Key": (event or {}).get("event_id", "demo-1"),

@@ -36,6 +36,8 @@ def engine(setting: str) -> Engine:
             raise ValueError
         if setting == "WORKER_URL" and url.username != "db_worker":
             raise ValueError
+        if setting == "DISPATCH_URL" and url.username != "db_dispatch":
+            raise ValueError
         pool = create_engine(
             url,
             pool_pre_ping=True,
