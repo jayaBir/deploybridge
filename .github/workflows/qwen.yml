@@ -1,0 +1,66 @@
+name: Qwen evaluation
+on:
+  push:
+    branches: [feat/phase-2-advanced-rag]
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    if: github.repository == 'jayaBir/deploybridge' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: ["0.5B", "1.5B"]
+    env:
+      TRIAL: ${{ matrix.trial }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify pinned CPU runtime and model
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/ggml-org/llama.cpp/releases/download/b13571/llama-b13571-bin-ubuntu-x64.tar.gz -o cpu.tar.gz
+          echo "000c8535d29ef2e1dbbf841fc1b7d1fd5fcd4306a867a4908011c71d4075fcac  cpu.tar.gz" | sha256sum -c -
+          mkdir cpu
+          tar -xzf cpu.tar.gz -C cpu --strip-components=1
+          if [[ "$TRIAL" == "0.5B" ]]; then
+            curl -fsSL --retry 3 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf -o model.gguf
+            echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  model.gguf" | sha256sum -c -
+            test "$(stat -c%s model.gguf)" = 491400032
+          else
+            curl -fsSL --retry 3 https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf -o model.gguf
+            echo "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  model.gguf" | sha256sum -c -
+            test "$(stat -c%s model.gguf)" = 1117320736
+          fi
+      - name: Prepare disposable PostgreSQL
+        run: |
+          python -m pip install uv==0.14.0
+          uv sync --frozen --python 3.12 --extra local
+          python scripts/model.py
+          python scripts/local_env.py
+          echo 'services: {db: {ports: ["127.0.0.1:55439:5432"]}}' > "$RUNNER_TEMP/db.yaml"
+          docker compose -f compose.yaml -f "$RUNNER_TEMP/db.yaml" up --wait db
+          docker compose build init
+          docker compose -f compose.yaml -f "$RUNNER_TEMP/db.yaml" run --rm init
+      - name: Smoke test then investigate synthetic incidents
+        run: |
+          free -m
+          export MINILM_DIR="$PWD/.tools/minilm"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/cpu"
+          alias_name=$(uv run --frozen --extra local python -c 'from scripts.runner_review import MODEL; print(MODEL)')
+          "$RUNNER_TEMP/cpu/llama-server" -m "$RUNNER_TEMP/model.gguf" --alias "$alias_name" --host 127.0.0.1 --port 18081 -c 2048 -np 1 -t 2 -ngl 0 > "$RUNNER_TEMP/server.log" 2>&1 &
+          export SERVER_PID=$!
+          trap 'kill "$SERVER_PID" || true' EXIT
+          curl -fsS --retry 25 --retry-delay 2 --retry-connrefused http://127.0.0.1:18081/health || { tail -20 "$RUNNER_TEMP/server.log"; exit 1; }
+          uv run --frozen --extra local python scripts/runner_review.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-qwen-review-${{ matrix.trial }}
+          path: |
+            artifacts/qwen.json
+            artifacts/worksheet.md
+          if-no-files-found: error
+          retention-days: 7

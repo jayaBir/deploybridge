@@ -1,10 +1,12 @@
 import logging
+import os
 import time
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
 from deploybridge.config import engine
+from deploybridge.providers import ProviderError, encoder
 
 
 def claim(owner: UUID) -> tuple[UUID, UUID, int] | None:
@@ -28,6 +30,18 @@ def run_once(owner: UUID) -> bool:
     lease = claim(owner)
     if not lease:
         return False
+    if os.getenv("INVESTIGATION_MODE") == "rag":
+        from deploybridge.investigate import investigate
+
+        try:
+            if os.getenv("GENERATION_PROVIDER") == "llama-local":
+                from deploybridge.local_llm import LocalLLM
+
+                return investigate(lease, owner, encoder(), LocalLLM())
+            return investigate(lease, owner, encoder())
+        except ProviderError:
+            transition(lease, owner, "retry")
+            return False
     # Phase 1's deterministic handler only records the simulated completion.
     return transition(lease, owner, "complete")
 

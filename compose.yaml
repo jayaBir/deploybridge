@@ -7,6 +7,8 @@ x-env: &env
   MIGRATION_URL: postgresql+psycopg://postgres:${ADMIN_PASSWORD:?}@db/${DB_NAME:-bridge}
   API_URL: postgresql+psycopg://db_api:${API_PASSWORD:?}@db/${DB_NAME:-bridge}
   WORKER_URL: postgresql+psycopg://db_worker:${WORKER_PASSWORD:?}@db/${DB_NAME:-bridge}
+  TOKEN_A_MANAGER: ${TOKEN_A_MANAGER:?}
+  TOKEN_B_MANAGER: ${TOKEN_B_MANAGER:?}
   TOKEN_A_SOURCE: ${TOKEN_A_SOURCE:?}
   TOKEN_B_SOURCE: ${TOKEN_B_SOURCE:?}
   TOKEN_A_READER: ${TOKEN_A_READER:?}
@@ -38,9 +40,11 @@ services:
         condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:?}
+      CHUNK_SIZE: ${CHUNK_SIZE:-600}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-60}
       API_URL: postgresql+psycopg://db_api:${API_PASSWORD:?}@db/${DB_NAME:-bridge}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
   worker:
     <<: *app
     depends_on:
@@ -48,6 +52,7 @@ services:
         condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:?}
+      INVESTIGATION_MODE: ${INVESTIGATION_MODE:-simulation}
       WORKER_URL: postgresql+psycopg://db_worker:${WORKER_PASSWORD:?}@db/${DB_NAME:-bridge}
     command: ["python","-m","deploybridge.worker"]
   test:

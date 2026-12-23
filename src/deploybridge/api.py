@@ -9,12 +9,15 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from deploybridge.config import engine
+from deploybridge.evidence import PASSAGES, Passage, Receipt, Upload, publish
 from deploybridge.intake import Problem, accept
 from deploybridge.models import Accepted, Event, Incident, Job, Page
+from deploybridge.providers import Answer, ProviderError, encoder
 
 
 @asynccontextmanager
@@ -173,3 +176,96 @@ def job(job_id: UUID, db: DB) -> Job:
             job_id,
         )
     )
+
+
+class Finding(Answer):
+    review_required: bool = False
+    abstention_reason: str | None = None
+    claims: list[dict[str, str]] = []
+    model: str
+    prompt: str
+    embedding: str
+    fixture_tokens: list[int]
+    model_tokens: list[int] | None = None
+    cost_usd: float
+
+
+@app.post("/v1/documents", status_code=201, response_model=Receipt)
+def ingest(item: Upload, request: Request, db: DB) -> Receipt | JSONResponse:
+    if request.state.identity.role != "manager":
+        raise Problem(403, "manager_required")
+    tenant = request.state.identity.tenant
+    try:
+        with db.begin_nested():
+            result = publish(db, tenant, item, encoder())
+    except ProviderError:
+        failed = db.scalar(
+            text("insert into bridge.ingestions(tenant) values(:t) returning id"),
+            {"t": tenant},
+        )
+        response = error(request, 503, "embedding_unavailable")
+        response.headers["Location"] = f"/v1/ingestions/{failed}"
+        return response
+    db.execute(
+        text("""insert into bridge.ingestions(tenant,id,revision_job) values(:t,:id,:id)
+               on conflict do nothing"""),
+        {"t": tenant, "id": result.ingestion},
+    )
+    return result
+
+
+class FailedIngestion(BaseModel):
+    ingestion: UUID
+    status: str = "failed"
+
+
+@app.get("/v1/ingestions/{key}")
+def ingestion(key: UUID, db: DB) -> Receipt | FailedIngestion:
+    row = fetch(
+        db,
+        """select j.id as ingestion,r.document,r.version,r.digest,r.model,
+        case when r.version is null then 'failed' when d.current_version=r.version then 'published'
+        else 'superseded' end status from bridge.ingestions j
+        left join bridge.revisions r on r.tenant=j.tenant and r.ingestion=j.revision_job
+        left join bridge.documents d on r.tenant=d.tenant and r.document=d.id where j.id=:id""",
+        key,
+    )
+    if row["status"] == "failed":
+        return FailedIngestion(ingestion=key)
+    return Receipt.model_validate(row)
+
+
+@app.get("/v1/documents/{key}")
+def document(key: UUID, db: DB) -> Receipt:
+    return Receipt.model_validate(
+        fetch(
+            db,
+            """select r.* from bridge.revisions r join bridge.documents d
+        on d.tenant=r.tenant and d.id=r.document and d.current_version=r.version where d.id=:id""",
+            key,
+        )
+    )
+
+
+@app.delete("/v1/documents/{key}", status_code=204)
+def retire(key: UUID, request: Request, db: DB) -> Response:
+    if request.state.identity.role != "manager":
+        raise Problem(403, "manager_required")
+    fetch(
+        db,
+        "update bridge.documents set current_version=null where id=:id returning id",
+        key,
+    )
+    return Response(status_code=204)
+
+
+@app.get("/v1/incidents/{key}/findings")
+def findings(key: UUID, db: DB) -> Finding:
+    return Finding.model_validate(
+        fetch(db, "select data from bridge.findings where incident=:id", key)["data"]
+    )
+
+
+@app.get("/v1/evidence/{key}")
+def evidence(key: UUID, db: DB) -> Passage:
+    return Passage.model_validate(fetch(db, PASSAGES + " where c.id=:id", key))
