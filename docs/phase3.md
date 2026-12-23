@@ -1,5 +1,11 @@
 # Phase 3 · Meadowline A1 operator guide
 
+## Closure and operating limits
+
+Independent engineering review accepted [gates A–I](acceptance-criteria.md#phase-3-local-acceptance) for the local demonstration. The [approved implementation run](https://github.com/jayaBir/deploybridge/actions/runs/51330493708/job/158576169316) passed 90 tests. After restart the approved path moved through uncertainty to one reconciled local receipt. The rejected path produced zero writes.
+
+The scripted reviewer and deterministic generation fixtures exercise control flow without measuring human decision quality or model accuracy. A damaged checkpoint requires manual repair from a trusted backup. Keep uncertain operations isolated until reconciliation is possible. The receipt guarantee applies only to the local PostgreSQL recording adapter. Production readiness and external ticket delivery remain unassessed.
+
 Scope is one local checkout service and one synthetic internal ticket, MEADOW-1. LangGraph, PostgreSQL, pgvector, role checks and transactions are real. The demonstration uses hash-384-v1, fixture-extract-v1, synthetic identities, a scripted duty-lead request and a local recording adapter. No live mutation, genuine model inference, customer impact or human judgment is represented by this demo. The [Phase 2 evaluation](phase2-review.md) remains separate. LangGraph 1.3.6 and langgraph-checkpoint 4.4.2 are locked in uv.lock.
 
 ## Reproduce on an isolated project

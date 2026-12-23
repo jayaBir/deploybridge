@@ -19,7 +19,23 @@ Run on real PostgreSQL under actual runtime roles. Try missing tenant context, f
 
 Race two deliveries and two workers; kill a lease holder before and after checkpoint commit. Require one incident, one initial job and rejection of the stale epoch. Race two dispatchers, drop the external response and restart. Require one local operation, reconciliation before resend and a manual state if proof is unavailable. Exercise retry exhaustion, reasoned operator replay and region-denied model routes. Exhaust token and tenant funding reservations concurrently; observe zero calls after denial. Use the [evaluation protocol](evaluation-strategy.md) to report each evidence class separately.
 
-## Phase 3 local review gate
+## Phase 3 local acceptance
+
+The owner granted final independent engineering approval for implementation `3ef0190c6d6ffeb0a13bb480182c8b16cf4a0eff` on [PR #3](https://github.com/jayaBir/deploybridge/pull/3). All decisions below apply only to the local Meadowline A1 demonstration.
+
+|Gate|Decision|Verified behavior|
+|---|---|---|
+|A · LangGraph|Accepted|The investigation pauses for review and resumes from a recorded decision.|
+|B · Durable checkpoints|Accepted|PostgreSQL preserves the interrupt and proposal digest across restarts.|
+|C · Read-only tools|Accepted|Tool access stays within the authorized incident and tenant.|
+|D · Evidence routing|Accepted|Missing support prevents a comment. Generation uses deterministic fixtures.|
+|E · Human decision controls|Accepted|A scripted duty lead can reject after evidence revocation. Approval requires current access and the exact proposal.|
+|F · Proposal and recording integrity|Accepted|The body matches the committed finding and citations. Reconciliation verifies a single local receipt.|
+|G · Database isolation|Accepted|Runtime roles enforce tenant boundaries, evidence access and lease fencing.|
+|H · Failure isolation|Accepted|Invalid checkpoints enter manual review. Unrelated workflows continue and uncertain operations retain their identity.|
+|I · Regression and security|Accepted|[Linux and Windows CI](https://github.com/jayaBir/deploybridge/actions/runs/51330493708) passed on the approved implementation.|
+
+### Reproduction checks
 
 |Boundary|Reproducible check|
 |---|---|
@@ -30,4 +46,4 @@ Race two deliveries and two workers; kill a lease holder before and after checkp
 |No premature mutation|Missing evidence, rejection, expired and revoked cases leave zero comments|
 |Regression baseline|Windows, PostgreSQL, migration, wheel, lint, typing, Gitleaks, pip-audit and restart jobs|
 
-See the [operator guide](phase3.md). Acceptance is pending independent review. The scripted duty lead is a test identity. A live Jira or ServiceNow write is outside Phase 3.
+See the [operator guide](phase3.md) for recovery procedures. The scripted duty lead is a test identity. A live Jira or ServiceNow write is outside Phase 3.
