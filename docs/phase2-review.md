@@ -1,4 +1,41 @@
-# Phase 2 correction evidence
+# Phase 2 portfolio acceptance
+
+The project owner approved [PR #2](https://github.com/jayaBir/deploybridge/pull/2) for portfolio demonstration after reviewing the [final engineering evaluation](https://github.com/jayaBir/deploybridge/actions/runs/50829006061) at commit 50c861f96f5dae72ba53e25a5b4316d7400c71e4. **Gate H is accepted for demonstration scope. Independent human validation is deferred.** This decision covers synthetic investigations with Qwen2.5-1.5B-Instruct. Production accuracy remains unknown.
+
+## Final evidence
+
+The owner reported an external AI-assisted review of the 1.5B outputs. It found source support for **42/42 claims** (21 observations and 21 qualified hypotheses) and correct references for **42/42 citations**. These results meet the 95% support and 98% citation targets for the demonstration. A runbook can support a possible explanation without establishing the actual cause. No independent human grades are recorded.
+
+The table uses automated checks against developer labels. It excludes the development example. The frozen set and the earlier regression cases are reported separately.
+
+|Model and split|Answerable matches|False abstentions|Required abstentions|Operational errors|
+|---|---:|---:|---:|---:|
+|1.5B frozen|16/16|0/16|20/20|0|
+|1.5B regression|5/5|0/5|4/4|0|
+|0.5B frozen|3/16|13/16|20/20|0|
+|0.5B regression|2/5|3/5|4/4|0|
+
+The primary pipeline abstained on 24/24 required cases (100%, target 90%). All 24 decisions occurred before inference. The 1.5B case outcomes repeated the previous trial. The 0.5B comparison varied across runs and remains unsuitable as the primary candidate. The smaller model lost one frozen match and gained two regression matches relative to 2ca0ae2.
+
+**Conservative abstention.** The log “replica fault reported yet standby unaffected” triggered conflicting_evidence. A replica fault and an unaffected standby can coexist because the statements describe different components. The policy sent the case for review. The frozen label required abstention, so this counts as a match while illustrating a limitation in how the policy handles contrast across entities. The small, templated English dataset cannot establish generalization to production incidents.
+
+## Gate decisions
+
+All decisions below apply to portfolio demonstration only. The [engineering checks](https://github.com/jayaBir/deploybridge/actions/runs/50829016126) at the reviewed commit passed 67 PostgreSQL-suite tests and 27 Windows tests.
+
+|Gate|Decision|Basis|
+|---|---|---|
+|A. Schema and reproducibility|Accepted|Locked environment, empty and prior-schema migration paths, downgrade checks|
+|B. Ingestion|Accepted|Versioned documents and rejection tests|
+|C. Embeddings|Accepted|Real MiniLM and PostgreSQL with pgvector|
+|D. Retrieval|Accepted|Lexical, semantic and hybrid trials documented below|
+|E. Isolation|Accepted|Tenant, ACL, incident window, lease and exact citation checks|
+|F. Generation|Accepted|Quoted claims, scoped references and review-required abstentions|
+|G. Durability|Accepted|Atomic findings, citation persistence and restart checks|
+|H. Evaluation|Accepted for demonstration|External AI-assisted review and automated abstention results. Independent human validation deferred|
+|I. Engineering|Accepted|Linux and Windows checks, scans and lifecycle demonstrations|
+
+## Earlier retrieval evidence
 
 The internal held-out set uses synthetic author-defined labels. It was available to the developer and has no independent human custody. The configuration and source hashes are in evaluation/config-v1.json. The untouched held.json SHA-256 is e6251367c3fd648fe72f15013ecb1f5e744460fe877e18101ab9a8abafebd963. Run scripts/heldout.py with the test API URL, manager identities and MINILM_DIR. The recorded trial used the Linux Compose test service with a read-only model mount and uv run --frozen --extra local. Windows application control blocked the host Psycopg extension. No post-evaluation tuning was performed.
 
@@ -48,7 +85,7 @@ Frozen developer-labeled set evaluation/generation-v2.json (LF SHA-256 fc4313926
 
 The smaller model omitted observations on all answerable cases. The larger model selected both required passages for all five. Both models tried to use an ambiguous runbook as a hypothesis and exhausted both attempts. Both published contradictory findings for the archive case despite exact citations. Neither successfully abstained with eligible passages. Missing evidence and injected instructions produced deterministic abstentions without inference. Internal exact matches were 2/9 and 7/9 respectively. These small templated cases do not establish generalization.
 
-**Quality gate failed.** Abstention was 50% against 90%. Factual support (95%) and citation correctness (98%) require independent assessment and remain unscored. Exact quoted text, alias validation and schema compliance cannot establish either threshold. Use each job's synthetic review artifact and leave judgments blank until a human reviews every claim. A green collection job indicates successful measurement only.
+**Historical v2 quality gate failed.** Abstention was 50% against 90%. Factual support (95%) and citation correctness (98%) require independent assessment and remain unscored. Exact quoted text, alias validation and schema compliance cannot establish either threshold. Use each job's synthetic review artifact and leave judgments blank until a human reviews every claim. A green collection job indicates successful measurement only.
 
 ## Reliability correction and frozen trial v3
 
@@ -63,4 +100,4 @@ The nine v2 cases are regressions. The LF SHA-256 of evaluation/generation-v3.js
 
 The v2 archive conflict and ambiguous relay now both require review. All 20 required abstentions on v3 came from deterministic checks before inference. The larger model was invoked for all 16 answerable cases and used 3126 prompt and 1167 completion tokens. The smaller model exhausted validation on 12 answerable inputs. No provider failures occurred. The measured 100% required abstention clears the 90% internal target. These results test the combined policy and model, not the model's independent ability to reason about contradictions.
 
-The cases are short English templates with considerable lexical alignment. Developers controlled the labels and saw the synthetic inputs. The sample is small, lacks independent custody and contains no real production data. Exact matches and working links are mechanical checks only. Factual support (95%) and citation correctness (98%) still need independent human grading. Use the worksheet and JSON to mark every claim supported, unsupported or uncertain, assess relevance and completeness per citation, and separately check abstentions. No human scores or merge approval have been recorded.
+The cases are short English templates with considerable lexical alignment. Developers controlled the labels and saw the synthetic inputs. The sample is small, lacks independent custody and contains no real production data. Exact matches and working links are mechanical checks only. Factual support (95%) and citation correctness (98%) still need independent human grading. Use the worksheet and JSON to mark every claim supported, unsupported or uncertain, assess relevance and completeness per citation, and separately check abstentions. This earlier trial preceded the portfolio approval recorded above.

@@ -1,5 +1,7 @@
 # Acceptance gates
 
+The owner accepted [Phase 2 gates A through I](phase2-review.md) for portfolio demonstration only. Gate H uses an external AI-assisted review. Independent human validation is deferred. The broader release criteria below remain unchanged.
+
 |Gate|Evidence required for approval|
 |---|---|
 |Phase 0 design|Reviewer can trace A1 and B1 through contracts, state, data ownership, dispatch authorization and proposed metrics. Verify seven diagrams, remote configuration, exclusions and working tree. Record open assumptions and approval decision.|

@@ -84,7 +84,7 @@ $env:MINILM_DIR='.tools/minilm'
 uv run --frozen --extra local python scripts/evaluate.py
 ```
 
-Run from the same initialized project as above. Set MINILM_DIR consistently on both native API and worker for local model operation. Compose defaults to fixtures. The extractor emits only allowed deterministic fields and verbatim possible-cause passages. Its token counts use a local word/punctuation tokenizer and cost is zero. The strict validator requires the extractive template. The optional native worker setting GENERATION_PROVIDER=llama-local selects the loopback adapter. Model execution and quality remain pending approval. There is no tool executor.
+Run from the same initialized project as above. Set MINILM_DIR consistently on both native API and worker for local model operation. Compose defaults to fixtures. The extractor emits only allowed deterministic fields and verbatim possible-cause passages. Its token counts use a local word/punctuation tokenizer and cost is zero. The strict validator requires the extractive template. The optional native worker setting GENERATION_PROVIDER=llama-local selects the loopback adapter. The [portfolio approval](phase2-review.md) covers hosted synthetic evaluation with Qwen2.5-1.5B-Instruct. Independent human validation remains deferred. There is no tool executor.
 
 ## Evaluation custody and interpretation
 
