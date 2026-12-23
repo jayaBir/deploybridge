@@ -24,3 +24,7 @@ Enable and FORCE RLS on all tenant tables. Apply matching USING and WITH CHECK p
 Use a non-login schema owner and separate migration identity with temporary DDL access; exclude migration credentials from runtime. API, analysis and dispatch use separate non-owner, non-superuser roles without BYPASSRLS or schema creation. Give the claim routine a fixed search path, minimal queue-only privileges and explicit EXECUTE grants. Keep cross-tenant scheduling metadata separate from evidence.
 
 Enforce unique delivery identity (tenant, source, event_id), intake key (tenant, source, idempotency_key), initial job (tenant, incident, step, generation), decision (tenant, proposal_version_id, person_id) and operation (tenant, proposal_version_id). Both intake uniqueness checks must resolve to the same incident when both already exist. Reject collisions transactionally.
+
+## Phase 3 relations
+
+Migration 0006 adds bridge.targets for the synthetic checkout mapping. The a1 schema keys flows by tenant and incident with a composite reference to the finding. Checkpoints and transition history reference the workflow. Proposals retain each immutable version. Decisions reference the exact proposal digest and principal. Outbox rows can reference only an approving decision and hold one unique operation per version. Comments and receipts form a tenant-scoped operation chain. Only transition functions can mutate these rows at runtime. History records local transition order. It is not an externally anchored audit log.

@@ -1,0 +1,38 @@
+# Phase 3 · Meadowline A1 operator guide
+
+Scope is one local checkout service and one synthetic internal ticket, MEADOW-1. LangGraph, PostgreSQL, pgvector, role checks and transactions are real. The demonstration uses hash-384-v1, fixture-extract-v1, synthetic identities, a scripted duty-lead request and a local recording adapter. No live mutation, genuine model inference, customer impact or human judgment is represented by this demo. The [Phase 2 evaluation](phase2-review.md) remains separate. LangGraph 1.3.6 and langgraph-checkpoint 4.4.2 are locked in uv.lock.
+
+## Reproduce on an isolated project
+
+Use Docker Compose and Python 3.12. Start from a fresh disposable project with an unused port. Never use the test profile against valuable data. The test suite truncates synthetic rows. In PowerShell, from the repository root, run the following.
+
+```powershell
+$env:COMPOSE_PROJECT_NAME = 'deploybridge-a1-demo'
+$env:DB_NAME = 'bridge_test'
+$env:API_PORT = '18136'
+python scripts/local_env.py
+docker compose build api
+docker compose --profile a1 -f compose.yaml -f compose.a1.yaml up -d api worker dispatcher
+python scripts/a1_demo.py
+docker compose --profile a1 -f compose.yaml -f compose.a1.yaml restart api worker dispatcher db
+python scripts/a1_demo.py --resume
+docker compose exec -T db psql -U postgres -d bridge_test -c 'select operation,destination from a1.comments'
+docker compose exec -T db psql -U postgres -d bridge_test -c 'select reference from a1.receipts'
+docker compose --profile a1 -f compose.yaml -f compose.a1.yaml down
+```
+
+The first invocation verifies signature denial and sends two signed synthetic alerts twice. Both should have one persisted proposal, a completed analysis job, no operation and no receipt. The second invocation authenticates a synthetic lead, approves one and rejects the other. Both decisions are replayed. Expect one local recorded comment and one matching receipt. The rejection has no operation. The API audit history for the successful path is waiting, approved, uncertain, completed. The rejection path is waiting, rejecting, rejected. To inspect by hand before the second invocation, use the endpoints in [API contracts](api-contracts.md) with the reader and duty-lead identities. Do not log bearer or signature keys.
+
+Default Compose still runs the Phase 1 simulation. The A1 overlay enables a local signature check and graph worker. Only the dispatcher gets the dispatch URL at runtime. Never mix worker modes on a live queue. Drain the original workers first. The graph reuses the Phase 2 provider selection without changing generation prompts, ranking or model weights. The optional Qwen provider requires a separately authorized environment. Keep inference disabled on restricted devices.
+
+## Recovery and migration
+
+Bootstrap local roles before upgrading. Migration 0006 follows 0005. It preserves existing incidents and findings and adds the A1 schema, target configuration and lead role. The local seed maps only tenant A checkout. The isolated CI database exercises downgrade to base, upgrades through 0001, 0002, 0004 and 0005, then head and reseeding. Downgrading 0006 removes A1 records, mappings and lead memberships. Stop services and back up the full database and role configuration before downgrade. Restore the matching snapshot and binaries for recovery. Existing Phase 2 incidents are not automatically proposed.
+
+Analysis recovers by recomputation under a new epoch until the atomic finding and checkpoint commit. LangGraph uses an invocation-local InMemorySaver as a buffer. The worker persists the native checkpoint including channel values, versions, metadata and thread ID in PostgreSQL at the interrupt. Raw evidence remains outside the graph state. Approval waiting requires no lease. The dispatcher reconstructs the review node from that checkpoint and supplies Command(resume=...) from a locked domain row. Revisions reuse the incident-level interrupt. The current immutable proposal, digest and decision are always resolved again by PostgreSQL.
+
+The dispatcher holds a short row lock through each local recording transition. No network request runs inside this transaction. A crash before commit rolls back the recording. A committed recording enters uncertain until a separate transaction looks up the operation and verifies its body and destination. Only a match produces a receipt. An indeterminate lookup enters manual review. An expired, rejected or blocked action cannot send. Checkpoints cannot grant approval. This local transactional design does not guarantee exactly-once effects in an external ticket system.
+
+## Review boundaries
+
+Use the workflow history, exact proposal and finding to diagnose a denial. Check the current lead membership, proposal version, expiry and published evidence revision. Never patch a checkpoint or clear an uncertain operation to retry a send. Manual-review and needs-evidence states require operator follow-up. There is no automatic re-ingestion trigger, external reconciliation, production identity provider or tamper-proof archive in this slice.

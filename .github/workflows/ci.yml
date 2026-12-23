@@ -35,6 +35,7 @@ jobs:
       - run: docker compose run --rm --no-deps test alembic upgrade 0001
       - run: docker compose run --rm --no-deps test alembic upgrade 0002
       - run: docker compose run --rm --no-deps test alembic upgrade 0004
+      - run: docker compose run --rm --no-deps test alembic upgrade 0005
       - run: docker compose run --rm --no-deps test alembic upgrade head
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test
@@ -48,3 +49,11 @@ jobs:
       - run: python scripts/rag_demo.py
       - run: docker compose restart api worker db
       - run: python scripts/rag_demo.py --verify
+      - name: Signed A1 interruption, restart, approval, rejection and recording
+        run: |
+          docker compose --profile a1 -f compose.yaml -f compose.a1.yaml up -d api worker dispatcher
+          python scripts/a1_demo.py
+          docker compose --profile a1 -f compose.yaml -f compose.a1.yaml restart api worker dispatcher db
+          python scripts/a1_demo.py --resume
+          test "$(docker compose exec -T db psql -U postgres -d bridge_test -Atc 'select count(*) from a1.comments')" = 1
+          test "$(docker compose exec -T db psql -U postgres -d bridge_test -Atc 'select count(*) from a1.receipts')" = 1

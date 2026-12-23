@@ -9,6 +9,7 @@ from deploybridge.config import engine
 from deploybridge.consistency import assess
 from deploybridge.evidence import retrieve
 from deploybridge.local_llm import LocalLLM
+from deploybridge.models import Incident
 from deploybridge.providers import (
     Context,
     Encoder,
@@ -87,15 +88,39 @@ def investigate(
 
     if not transition(lease, owner, "renew"):
         return False
+    incident = collect_context(lease, owner)
+    if incident is None:
+        return False
+    context = authorized_evidence(lease, owner, incident, encoder)
+    output = publishable(generator, context)
+    return persist(lease, owner, incident.id, output, encoder)
+
+
+def collect_context(lease: Lease, owner: UUID) -> Incident | None:
     with engine("WORKER_URL").begin() as db:
         scope(db, lease, owner)
-        incident = db.execute(
-            text("select id,tenant,payload from bridge.context()")
-        ).first()
-        if not incident or lease[0] != incident.tenant:
-            return False
-        service = incident.payload["service"]
-        query = incident.payload["description"][:400]
+        row = (
+            db.execute(text("select id,tenant,payload,created from bridge.context()"))
+            .mappings()
+            .first()
+        )
+        if not row or lease[0] != row.tenant:
+            return None
+        return Incident.model_validate(
+            dict(id=row.id, payload=row.payload, created=row.created)
+        )
+
+
+def authorized_evidence(
+    lease: Lease, owner: UUID, incident: Incident, encoder: Encoder
+) -> Context:
+    with engine("WORKER_URL").begin() as db:
+        scope(db, lease, owner)
+        if db.scalar(text("select id from bridge.context()")) != incident.id:
+            raise ProviderError("lost_lease")
+        payload = incident.payload.model_dump(mode="json")
+        service = payload["service"]
+        query = payload["description"][:400]
         groups = []
         if safe(query) and safe(service):
             for kind in ("runbook", "log"):
@@ -109,13 +134,24 @@ def investigate(
     context = Context(
         service=service if safe(service) else "redacted",
         description=query if safe(query) else "redacted",
-        severity=incident.payload["severity"],
-        occurred_at=incident.payload["occurred_at"],
+        severity=payload["severity"],
+        occurred_at=payload["occurred_at"],
         evidence=passages,
         logs=frozenset(p.id for p in groups[-1]) if passages else frozenset(),
     )
-    output = publishable(generator, context)
+    return context
 
+
+def persist(
+    lease: Lease,
+    owner: UUID,
+    incident_id: UUID,
+    output: dict[str, object],
+    encoder: Encoder,
+    checkpoint: str | None = None,
+    phase: str | None = None,
+    body: str | None = None,
+) -> bool:
     cited = [UUID(x) for x in cast(list[str], output["citations"])]
     output["embedding"] = encoder.revision
     with engine("WORKER_URL").begin() as db:
@@ -125,7 +161,7 @@ def investigate(
             j=lease[1],
             w=owner,
             e=lease[2],
-            i=incident.id,
+            i=incident_id,
             data=json.dumps(output),
         )
         if not db.scalar(text("select bridge.transition(:t,:j,:w,:e,'renew')"), args):
@@ -142,6 +178,11 @@ def investigate(
             db.execute(
                 text("insert into bridge.citations values(:t,:i,:c)"),
                 {**args, "c": chunk},
+            )
+        if checkpoint is not None:
+            db.execute(
+                text("select a1.start_flow(:t,:i,:phase,cast(:snap as jsonb),:body)"),
+                {**args, "phase": phase, "snap": checkpoint, "body": body},
             )
         if not db.scalar(
             text("select bridge.transition(:t,:j,:w,:e,'complete')"), args

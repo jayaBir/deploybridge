@@ -7,6 +7,8 @@ x-env: &env
   MIGRATION_URL: postgresql+psycopg://postgres:${ADMIN_PASSWORD:?}@db/${DB_NAME:-bridge}
   API_URL: postgresql+psycopg://db_api:${API_PASSWORD:?}@db/${DB_NAME:-bridge}
   WORKER_URL: postgresql+psycopg://db_worker:${WORKER_PASSWORD:?}@db/${DB_NAME:-bridge}
+  DISPATCH_URL: &dispatch postgresql+psycopg://db_dispatch:${DISPATCH_PASSWORD:?}@db/${DB_NAME:-bridge}
+  TOKEN_A_LEAD: ${TOKEN_A_LEAD:?}
   TOKEN_A_MANAGER: ${TOKEN_A_MANAGER:?}
   TOKEN_B_MANAGER: ${TOKEN_B_MANAGER:?}
   TOKEN_A_SOURCE: ${TOKEN_A_SOURCE:?}
@@ -40,6 +42,7 @@ services:
         condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:?}
+      A1_SIGNATURE_KEY: ${A1_SIGNATURE_KEY:-}
       CHUNK_SIZE: ${CHUNK_SIZE:-600}
       CHUNK_OVERLAP: ${CHUNK_OVERLAP:-60}
       API_URL: postgresql+psycopg://db_api:${API_PASSWORD:?}@db/${DB_NAME:-bridge}
@@ -55,6 +58,16 @@ services:
       INVESTIGATION_MODE: ${INVESTIGATION_MODE:-simulation}
       WORKER_URL: postgresql+psycopg://db_worker:${WORKER_PASSWORD:?}@db/${DB_NAME:-bridge}
     command: ["python","-m","deploybridge.worker"]
+  dispatcher:
+    <<: *app
+    profiles: ["a1"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:?}
+      DISPATCH_URL: *dispatch
+    command: ["python","-m","deploybridge.dispatch"]
   test:
     <<: *app
     profiles: ["test"]

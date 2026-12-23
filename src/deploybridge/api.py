@@ -1,21 +1,23 @@
+import hmac
 import json
 import logging
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from deploybridge.config import engine
 from deploybridge.evidence import PASSAGES, Passage, Receipt, Upload, publish
-from deploybridge.intake import Problem, accept
+from deploybridge.intake import Problem, accept, canonical
 from deploybridge.models import Accepted, Event, Incident, Job, Page
 from deploybridge.providers import Answer, ProviderError, encoder
 
@@ -125,6 +127,16 @@ def submit(
     identity = request.state.identity
     if identity.role != "source" or identity.source != event.source:
         raise Problem(403, "source_denied")
+    # Optional synthetic A1 demo signature, in addition to source authentication.
+    signing_key = os.environ.get("A1_SIGNATURE_KEY")
+    if signing_key:
+        expected = hmac.digest(
+            signing_key.encode(), canonical(event).encode(), "sha256"
+        ).hex()
+        if len(signing_key) < 32 or not hmac.compare_digest(
+            expected.encode(), request.headers.get("X-A1-Signature", "").encode()
+        ):
+            raise Problem(403, "invalid_signature")
     result, replay = accept(
         db, identity.tenant, event, idempotency_key, request.state.id
     )
@@ -269,3 +281,66 @@ def findings(key: UUID, db: DB) -> Finding:
 @app.get("/v1/evidence/{key}")
 def evidence(key: UUID, db: DB) -> Passage:
     return Passage.model_validate(fetch(db, PASSAGES + " where c.id=:id", key))
+
+
+class ReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+    version: int = Field(ge=1, strict=True)
+    digest: str = Field(pattern="^[0-9a-f]{64}$")
+    action: dict[str, Any]
+    decision: Literal["approve", "reject", "revise"]
+    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
+
+
+@app.get("/v1/incidents/{key}/workflow")
+def workflow(key: UUID, db: DB) -> dict[str, Any]:
+    return dict(
+        fetch(
+            db,
+            """select f.incident,f.version,f.state,o.operation,r.reference,d.verdict,d.reason,d.actor,
+        (select jsonb_agg(jsonb_build_object('state',h.state,'version',h.version,'time',h.created)
+          order by seq) from a1.history h where h.tenant=f.tenant and h.incident=f.incident) as history
+        from a1.flows f left join a1.outbox o using(tenant,incident,version)
+        left join a1.receipts r using(tenant,operation) left join a1.decisions d using(tenant,incident,version) where f.incident=:id""",
+            key,
+        )
+    )
+
+
+@app.get("/v1/incidents/{key}/proposal")
+def proposal(key: UUID, db: DB) -> dict[str, Any]:
+    return dict(
+        fetch(
+            db,
+            """select p.version,p.digest,p.action from a1.proposals p
+        join a1.flows f using(tenant,incident,version) where p.incident=:id""",
+            key,
+        )
+    )
+
+
+@app.post("/v1/incidents/{key}/decisions")
+def decide(
+    key: UUID, item: ReviewRequest, db: DB, response: Response
+) -> dict[str, str]:
+    result = str(
+        db.scalar(
+            text(
+                """select a1.review(:id,:v,:digest,cast(:action as jsonb),:choice,:reason)"""
+            ),
+            dict(
+                id=key,
+                v=item.version,
+                digest=item.digest,
+                action=json.dumps(item.action),
+                choice=item.decision,
+                reason=item.reason,
+            ),
+        )
+    )
+    if result not in {"replay", "recorded", "revised"}:
+        raise Problem(
+            {"missing": 404, "denied": 403, "stale": 412}.get(result, 409), result
+        )
+    response.status_code = 200 if result == "replay" else 201
+    return {"status": result}

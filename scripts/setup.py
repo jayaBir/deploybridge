@@ -18,7 +18,13 @@ def main():
         if sys.argv[1] == "roles":
             if not db.scalar(text("select 1 from pg_roles where rolname='db_queue'")):
                 db.execute(text("create role db_queue nologin nosuperuser nobypassrls"))
-            for name, setting in [("db_api", "API_URL"), ("db_worker", "WORKER_URL")]:
+            if not db.scalar(text("select 1 from pg_roles where rolname='db_flow'")):
+                db.execute(text("create role db_flow nologin nosuperuser nobypassrls"))
+            for name, setting in [
+                ("db_api", "API_URL"),
+                ("db_worker", "WORKER_URL"),
+                ("db_dispatch", "DISPATCH_URL"),
+            ]:
                 if not db.scalar(
                     text("select 1 from pg_roles where rolname=:n"), dict(n=name)
                 ):
@@ -42,6 +48,14 @@ def main():
             roles = ["reader", "source"]
             if os.getenv(f"TOKEN_{code}_MANAGER"):
                 roles.append("manager")
+            if code == "A":
+                roles.append("lead")
+                db.execute(
+                    text(
+                        "insert into bridge.targets values(:t,'checkout','MEADOW-1') on conflict do nothing"
+                    ),
+                    dict(t=tenant),
+                )
             for role in roles:
                 principal = db.scalar(
                     text(

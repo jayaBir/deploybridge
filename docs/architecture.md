@@ -79,18 +79,27 @@ Chunk by heading and token budget with overlap at long sections. Preserve stable
 
 ## Execution and approval
 
+The implemented [A1 graph](phase3.md) follows this lifecycle. The wider architecture describes future integration and deployment work.
+
 ```mermaid
-stateDiagram-v2
- [*] --> Collect
- Collect --> Analyze
- Analyze --> NeedsEvidence: insufficient support
- Analyze --> Review: validated proposal
- Review --> Closed: rejection
- Review --> Dispatch: authorized quorum
- Dispatch --> Reconcile: ambiguous result
- Dispatch --> Done: receipt
- Reconcile --> Done: confirmed
- Reconcile --> Manual: unresolved
+flowchart TD
+  Claim[Leased job] --> Collect[Scoped incident context]
+  Collect --> Evidence[Read authorized logs and runbooks]
+  Evidence --> Generate[Phase 2 investigation]
+  Generate --> Validate[Validate claims and citations]
+  Validate --> Needs[Needs evidence]
+  Validate --> Manual[Manual review]
+  Validate --> Propose[Prepare internal comment]
+  Propose --> Pause[LangGraph interrupt and PostgreSQL checkpoint]
+  Pause --> Decision[Lead decision or expiry]
+  Decision --> Resume[Resume from locked domain state]
+  Resume --> Closed[Rejected or expired]
+  Resume --> Dispatch[Recheck current authority]
+  Dispatch --> Blocked[Blocked]
+  Dispatch --> Recorded[Unique local comment and uncertain operation]
+  Recorded --> Reconcile[Reconcile by operation ID]
+  Reconcile --> Receipt[Receipt and completion]
+  Reconcile --> Manual
 ```
 
 Provider outage triggers bounded backoff within budget, then manual triage. Invalid model output permits one constrained regeneration, then manual review. Expired inbound credentials fail authentication. Expired outbound OAuth credentials permit one renewal, then suspend and alert the admin. Duplicate ingress returns the original incident. Denied reads disclose no foreign evidence. Rejected or expired proposals cannot dispatch. Edits require fresh approvals. Resume interrupted work from the last durable transition. For external timeouts reconcile using a provider idempotency key or a searchable operation marker. If neither proves the outcome, hold for human reconciliation. Apply capped jittered retries to safe transient calls, respect Retry-After and enforce tenant concurrency and timeout budgets.

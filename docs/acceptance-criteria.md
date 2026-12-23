@@ -18,3 +18,16 @@ Phase 0 review covers design and repository setup only. Later gates require exec
 Run on real PostgreSQL under actual runtime roles. Try missing tenant context, forged tenant selector, foreign composite reference, reused pooled session after rollback, foreign source in a worker payload and foreign nearest-neighbor chunks. Require denied writes, no foreign IDs or excerpts and no cross-tenant joins. In B, link two login identities to one person and attempt both approvals. Reject self-approval under configured separation, withdrawn roles and expired decisions.
 
 Race two deliveries and two workers; kill a lease holder before and after checkpoint commit. Require one incident, one initial job and rejection of the stale epoch. Race two dispatchers, drop the external response and restart. Require one local operation, reconciliation before resend and a manual state if proof is unavailable. Exercise retry exhaustion, reasoned operator replay and region-denied model routes. Exhaust token and tenant funding reservations concurrently; observe zero calls after denial. Use the [evaluation protocol](evaluation-strategy.md) to report each evidence class separately.
+
+## Phase 3 local review gate
+
+|Boundary|Reproducible check|
+|---|---|
+|Real orchestration and interruption|A1 Compose lifecycle, native checkpoint reload and decision resume|
+|Isolation and authorization|PostgreSQL graph tests for foreign tenants, checkpoint access, wrong roles, changed action and self-approval|
+|Versioning and revocation|Reapproval after revision, expiry before and after decision, evidence and membership revocation|
+|Durability and idempotency|Duplicate delivery and decision replay, competing workers, stale epoch, rollback, uncertain reconciliation and receipt uniqueness|
+|No premature mutation|Missing evidence, rejection, expired and revoked cases leave zero comments|
+|Regression baseline|Windows, PostgreSQL, migration, wheel, lint, typing, Gitleaks, pip-audit and restart jobs|
+
+See the [operator guide](phase3.md). Acceptance is pending independent review. The scripted duty lead is a test identity. A live Jira or ServiceNow write is outside Phase 3.

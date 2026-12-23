@@ -1,0 +1,7 @@
+services:
+  api:
+    environment:
+      A1_SIGNATURE_KEY: ${A1_SIGNING_KEY:?}
+  worker:
+    environment:
+      INVESTIGATION_MODE: a1
