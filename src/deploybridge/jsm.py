@@ -1,6 +1,7 @@
 """JSM Cloud only. No Jira HTTP requests run inside a database transaction."""
 
 import base64
+import hmac
 import json
 import os
 import re
@@ -76,13 +77,29 @@ class JSM:
         except Exception:
             raise Fault("auth") from None
 
-    def _request(self, suffix: str = "", body: str | None = None) -> dict[str, Any]:
+    def _request(
+        self,
+        suffix: str = "",
+        body: str | None = None,
+        *,
+        identity: bool = False,
+        pinned: SecretStr | None = None,
+    ) -> dict[str, Any]:
         target = self.permit.target
         path = (
             f"/ex/jira/{target.cloud}/rest/servicedeskapi/request/{target.issue}"
             + suffix
         )
-        headers = {"Authorization": self._authorization(), "Accept": "application/json"}
+        if identity:
+            path = f"/ex/jira/{target.cloud}/rest/api/3/myself"
+        current = self._authorization()
+        if body is not None and (identity or pinned is None or suffix != "/comment"):
+            raise Fault("denied")
+        if pinned is not None:
+            if not hmac.compare_digest(current, pinned.get_secret_value()):
+                raise Fault("auth")
+            current = pinned.get_secret_value()
+        headers = {"Authorization": current, "Accept": "application/json"}
         data = None
         if body is not None:
             data = json.dumps({"body": body, "public": False}).encode()
@@ -153,8 +170,21 @@ class JSM:
             raise Fault("ambiguous")
         return cid
 
-    def execute_approved(self, action: Comment) -> str:
-        return self._verify(self._request("/comment", action.body), action)
+    def verify_identity(self) -> SecretStr:
+        # Per-attempt only. Never cache the provider profile or persist the header.
+        pinned = SecretStr(self._authorization())
+        user = self._request(identity=True, pinned=pinned)
+        if (
+            user.get("active") is not True
+            or user.get("accountId") != self.permit.target.account
+        ):
+            raise Fault("auth")
+        return pinned
+
+    def execute_approved(self, action: Comment, pinned: SecretStr) -> str:
+        return self._verify(
+            self._request("/comment", action.body, pinned=pinned), action
+        )
 
     def reconcile(self, action: Comment) -> str:
         start = 0
@@ -219,11 +249,12 @@ def remote_once(connector: JSM) -> str | None:
         connector.collect_context()
         expected = None
         if not row.lookup:
+            pinned = connector.verify_identity()
             with pool.begin() as db:
                 if not db.scalar(text("select a1.begin_post(:t,:k,:e)"), args):
                     raise Fault("denied")
             sent = True
-            expected = connector.execute_approved(action)
+            expected = connector.execute_approved(action, pinned)
         cid = connector.reconcile(action)
         if expected and expected != cid:
             raise Fault("ambiguous")

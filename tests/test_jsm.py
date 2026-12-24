@@ -97,6 +97,26 @@ class Wire:
 
     def request(self, method, path, data, headers):
         self.calls.append((method, path))
+        if path == self.identity:
+            assert method == "GET" and data is None
+            self.checked = headers["Authorization"]
+            self.status = 403 if self.mode == "forbidden" else 200
+            if self.mode == "timeout":
+                raise TimeoutError()
+            self.reply = {"accountId": "agent", "active": True}
+            if self.mode == "mismatch":
+                self.reply["accountId"] = "other"
+            if self.mode == "missing":
+                self.reply.pop("accountId")
+            if self.mode == "inactive":
+                self.reply["active"] = False
+            if self.mode == "rotation":
+                credential = json.loads(self.path.read_text())
+                credential["token"] = uuid4().hex
+                self.path.write_text(json.dumps(credential))
+            return
+        if method == "POST":
+            assert self.checked == headers["Authorization"]
         assert path.startswith(self.prefix)
         assert headers["Authorization"].startswith("Basic ")
         self.status = 200
@@ -185,6 +205,8 @@ def sandbox(monkeypatch, tmp_path):
             )
         )
         wire = Wire()
+        wire.path = path
+        wire.identity = f"/ex/jira/{cloud}/rest/api/3/myself"
         wire.prefix = f"/ex/jira/{cloud}/rest/servicedeskapi/request/123"
         monkeypatch.setattr("deploybridge.jsm.HTTPSConnection", wire.connect)
         yield root, p, JSM(permit, path), wire
@@ -215,6 +237,11 @@ def test_remote_success(sandbox):
     with ThreadPoolExecutor(4) as pool:
         outcomes = list(pool.map(lambda _: remote_once(c), range(4)))
     assert outcomes.count("completed") == 1 and outcomes.count(None) == 3
+    assert w.calls[:3] == [
+        ("GET", w.prefix),
+        ("GET", w.identity),
+        ("POST", w.prefix + "/comment"),
+    ]
     assert w.posts == [
         {
             "public": False,
@@ -346,3 +373,19 @@ def test_bounded_retry(sandbox):
         assert remote_once(c) == outcome
     assert remote_once(c) is None and not w.posts
     assert status(root)["connector_fault"] == "rate"
+
+
+@pytest.mark.parametrize(
+    "mode", ["mismatch", "missing", "inactive", "forbidden", "timeout", "rotation"]
+)
+def test_identity_before_post(sandbox, mode):
+    root, p, c, w = sandbox
+    approve(root, p)
+    w.mode = mode
+    assert remote_once(c) == ("retry" if mode == "timeout" else "manual_review")
+    assert w.calls == [("GET", w.prefix), ("GET", w.identity)]
+    assert not w.posts and status(root)["reference"] is None
+    assert sql("select posted_possible from a1.remote") == (mode == "rotation")
+    if mode == "rotation":
+        assert remote_once(c) is None
+        assert all(method == "GET" for method, _ in w.calls)
