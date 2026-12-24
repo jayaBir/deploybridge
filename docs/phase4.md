@@ -1,6 +1,12 @@
-# Meadowline A1 · JSM Cloud sandbox review
+# Meadowline A1 · JSM Cloud sandbox operator guide
 
-**Offline development only. Genuine integration acceptance is open.** The standard A1 stack uses the [recording adapter](phase3.md). No Jira credentials, permit, site or outbound sandbox step are configured in Compose or GitHub Actions. A successful simulated receipt proves only the fixture contract.
+**The owner accepted [all nine gates](acceptance-criteria.md#phase-4-single-operator-acceptance) for one single-operator portfolio demonstration.** The [execution record](phase4-evidence.md) separates deterministic investigation generation, genuine Jira API results and owner-operated visibility checks. The standard A1 stack still uses the [recording adapter](phase3.md). No Jira credentials, permit, site or outbound sandbox step are configured in Compose or GitHub Actions.
+
+## Closed demonstration and future runs
+
+The owner manually used the distinct duty-lead principal. The same person inspected the agent and customer views in separate sessions. This verified the behavior of those roles without demonstrating independent human separation of duties. Jira project isolation could not be verified. The owner accepted that risk and the unavailable numerical future bill estimate only for this personal synthetic sandbox.
+
+The single-use process exited, its in-memory permit ended and the runner stopped. The owner revoked the write credential and retained the original read-only credential. No authorization carries forward. Never replay the completed operation. Any new run requires fresh readiness checks and action-specific consent. The checklist below describes the normal prerequisites. The demonstration exceptions do not waive them for another run.
 
 ## Read-only readiness checklist
 
@@ -42,6 +48,8 @@ Migration 0008 adds the dispatch fence and target metadata. Downgrade to 0007 is
 
 Use the disposable bridge_test environment in the [A1 operator guide](phase3.md). Run Alembic upgrade head, downgrade 0007 and upgrade head again before testing. Run pytest tests/test_jsm.py followed by the complete pytest suite. The tests replace the HTTPS connection with controlled responses and run real PostgreSQL roles. The hosted foundations workflow covers Windows unit tests, Linux migration and regression checks, dependency and secret scanning, wheel import and all three Compose restart scenarios. No live provider job is required or authorized here.
 
-### Development evidence
+### Development evidence before the identity correction
 
 On Windows with Docker Desktop, an isolated Compose bridge_test database and the CPython 3.12 test image, `alembic upgrade head`, `alembic downgrade 0007` and `alembic upgrade head` succeeded. Strict mypy checked 15 modules. `pytest -q --tb=short -p no:cacheprovider` passed all 113 cases, including 23 webhook and simulated JSM cases. Local Ruff formatting and lint passed. These are offline results. Consult the PR for hosted checks.
+
+The [reviewed implementation CI](https://github.com/jayaBir/deploybridge/actions/runs/51589051165) subsequently passed 119 tests on Linux, including six additional identity checks, and 28 Windows unit tests. Neither job posts to Jira.

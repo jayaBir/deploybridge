@@ -48,6 +48,20 @@ The owner granted final independent engineering approval for implementation `3ef
 
 See the [operator guide](phase3.md) for recovery procedures. The scripted duty lead is a test identity. A live Jira or ServiceNow write is outside Phase 3.
 
-## Phase 4 integration gate
+## Phase 4 single-operator acceptance
 
-Review [sandbox readiness](phase4.md) separately from engineering CI. Require authenticated concurrent ingress, destination and approval binding, scoped credentials, denial tests, fenced claims, rate limits, lost-response recovery, single internal POST and verified read-back in controlled HTTP and PostgreSQL. Retain all prior regression gates. Genuine acceptance remains open pending authorized personal Free site evidence, explicit owner permission for one exact action and independent remote verification including customer invisibility. Simulated receipts cannot satisfy this gate.
+The owner accepted all nine gates for the Meadowline A1 single-operator portfolio demonstration on implementation `6947a1fe8b9868152f7e323825bc80dfddbe6ad4`. See the [sanitized evidence](phase4-evidence.md) and [operator guide](phase4.md).
+
+|Gate|Decision|Basis|
+|---|---|---|
+|A · Connector architecture|Accepted|Typed JSM connector, fixed destination, internal visibility, receipt lookup and separate offline adapter.|
+|B · Signed ingress|Accepted|Two signed deliveries produced one incident and one job. Offline tests cover concurrent replay and denial paths.|
+|C · Credentials|Accepted|The actual write credential passed active account and request checks. Dispatch pinned the verified credential. The owner later revoked it.|
+|D · Authorization|Accepted|The owner manually approved the exact version and digest through the distinct duty-lead principal before expiry.|
+|E · Dispatch reliability|Accepted|One fenced attempt, one matching remote marker and one confirmed receipt after database restart. Failure injection remains offline.|
+|F · Genuine integration|Accepted|Jira returned HTTP 201. List and direct GET verified the exact internal comment, ID and author.|
+|G · Confidentiality|Accepted|The owner saw the comment once as an agent. A separate customer-only session could access the request and see neither internal note.|
+|H · Governance|Accepted|Personal synthetic sandbox, Free plan, one agent, runner stopped and permit withdrawn. The owner acknowledged the missing numerical bill estimate and accepted the isolation limitation for this run.|
+|I · Engineering checks|Accepted|[Implementation CI](https://github.com/jayaBir/deploybridge/actions/runs/51589051165) passed regression, migration, restart, packaging, typing, lint and security checks.|
+
+Production still requires verified provider-level isolation and independent human separation of duties. Separate API read-back is machine evidence. Acceptance grants no future write, paid service or deployment authority.
