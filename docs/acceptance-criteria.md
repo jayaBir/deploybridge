@@ -65,3 +65,20 @@ The owner accepted all nine gates for the Meadowline A1 single-operator portfoli
 |I · Engineering checks|Accepted|[Implementation CI](https://github.com/jayaBir/deploybridge/actions/runs/51589051165) passed regression, migration, restart, packaging, typing, lint and security checks.|
 
 Production still requires verified provider-level isolation and independent human separation of duties. Separate API read-back is machine evidence. Acceptance grants no future write, paid service or deployment authority.
+
+## Phase 5 review candidate
+
+Owner acceptance remains open. Use the [B1 instructions](phase5.md) and the exact head's foundations workflow for reproducible results.
+
+|Gate|Evidence required|
+|---|---|
+|Profile and onboarding|Preview both signal paths per alias, reject wrong region or mapping, replay the same revision and reject stale updates|
+|Evidence|Normalize to UTC, drop driver IDs, hold conflicting and unknown signals, shorten retention, hide and purge expired facts|
+|Routing|At least 90% correct destinations over the four approved alias fixtures and zero inference requests by construction|
+|Separation|Reject linked people, self approval, duplicate seats, changed roster, evidence revocation and expired approvals|
+|Simulation|Expire grant between decisions, renew once, reconcile one effect across restart and suppress concurrent duplicates|
+|Isolation|Deny foreign bearer and forged tenant, direct table access and mismatched worker region|
+|Dashboard|Inspect role controls, timeline, evidence, approvals, receipt and redaction using the walkthrough|
+|Regression|Windows unit, real PostgreSQL, earlier migrations, wheel smoke, typing, Ruff, scans and A1 recording lifecycle|
+
+No production or genuine ServiceNow acceptance is implied.

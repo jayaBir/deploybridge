@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alder Quay • Duty desk</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f4f6f8;color:#132d3b;font:16px/1.5 system-ui}main,header>div{width:min(1060px,94%);margin:auto}header{background:#103143;color:white;padding:22px 0}header>div,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1{font-size:26px;margin:0}small,label{font-weight:600;letter-spacing:.06em}section,article,details{background:white;padding:18px;margin:16px 0;border:1px solid #d7dfe4;border-radius:10px}button,input,textarea{padding:10px 14px;font:inherit;border-radius:6px;border:1px solid #8499a0}button{background:#006657;color:white;border:none;cursor:pointer;margin-right:6px}button.alt{background:#39596c}button.deny{background:#9d3024}button:disabled{opacity:.45;cursor:default}input{max-width:100%}textarea,pre{width:100%;font:14px/1.6 monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef4f6;padding:12px}summary{cursor:pointer;font-weight:650}strong{color:#006657}#message{color:#9d3024}h2{font-size:21px}p{overflow-wrap:anywhere}header small{color:#a7e5da}
+</style>
+<header><div><div><small>DEPLOYBRIDGE / ALDER QUAY</small><h1>Regional duty desk</h1></div><span>ServiceNow simulation · Offline</span></div></header>
+<main>
+<section class="row"><label>Fixture access <input id="key" type="password" autocomplete="off" placeholder="Local bearer token"></label>
+<div><button id="open">Load queue</button><button class="alt" id="clear">Sign out</button></div></section>
+<p role="alert" id="message"></p><div id="desk"></div>
+</main>
+<script>
+const by=id=>document.getElementById(id), desk=by('desk')
+let token='', session=0
+function reset(){session++;token='';by('key').value='';desk.replaceChildren();by('message').textContent=''}
+function node(parent,tag,value=''){const n=document.createElement(tag);n.textContent=value;parent.append(n);return n}
+function button(parent,title,action,cls=''){const b=node(parent,'button',title);b.className=cls;b.onclick=()=>run(action);return b}
+async function run(fn){by('message').textContent='';try{await fn()}catch(e){by('message').textContent='Request denied or unavailable. Reload and check your role, data and revision.'}}
+async function api(path,method='GET',body,extra={}){
+ const s=session,r=await fetch('/v1/'+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...extra},body:JSON.stringify(body),cache:'no-store',redirect:'error'})
+ if(!r.ok)throw Error()
+ const data=await r.json();if(s!==session)throw Error();return data
+}
+function onboarding(v){
+ const pane=node(desk,'details');node(pane,'summary','Regional onboarding · review configuration')
+ node(pane,'p','Confirm the installation region, trusted roster and simulated renewal policy. Review every alias before enabling. A revision invalidates pending assignments.')
+ const box=node(pane,'textarea');box.rows=12;box.setAttribute('aria-label','Regional profile')
+ box.value=JSON.stringify(v.config||{region:v.region,days:7,depots:{N01:'OPS-NORTH',NORTH:'OPS-NORTH',S01:'OPS-SOUTH',SOUTH:'OPS-SOUTH'},playbook:'Gateway fault with healthy carrier: escalate to depot operations.'},null,2)
+ const preview=node(pane,'pre'), match={'If-Match':String(v.revision)}
+ let review
+ button(pane,'Preview routes',async()=>{apply.disabled=true;review=await api('config/preview','POST',JSON.parse(box.value),match);preview.textContent=JSON.stringify(review,null,2);apply.disabled=false})
+ const apply=button(pane,'Enable reviewed revision',async()=>{await api('config','PUT',review.config,{...match,'X-Review-Digest':review.digest});await load()})
+ apply.disabled=true;box.oninput=()=>{apply.disabled=true;preview.textContent=''}
+ node(pane,'p',(v.changes||[]).join(' · '))
+}
+async function load(){
+ desk.replaceChildren()
+ const v=await api('b1')
+ node(desk,'h2',v.role.toUpperCase()+'  /  '+v.region+'  /  revision '+v.revision)
+ if(v.admin)onboarding(v)
+ if(v.role==='analyst'){
+  const pane=node(desk,'section');node(pane,'h2','Import approved export')
+  node(pane,'p','ticket,depot,time,gateway,carrier,driver · ISO time with offset · driver discarded')
+  const box=node(pane,'textarea');box.setAttribute('aria-label','CSV export');box.rows=4
+  button(pane,'Queue incidents',async()=>{const content=box.value;box.value='';await api('b1/import','POST',{content});await load()})
+ }
+ node(desk,'h2','Duty queue · '+v.queue.length)
+ for(const c of v.queue){
+  const card=node(desk,'article'),head=node(card,'div');head.className='row'
+  node(head,'b',c.ticket+' → '+(c.destination||'Manual triage'));node(head,'strong',c.state.toUpperCase())
+  node(card,'p','Approved by '+((c.approvals||[]).join(', ')||'no reviewers')+' · deadline '+c.expires)
+  node(card,'p',c.playbook+' (revision '+c.revision+')')
+  node(card,'pre',c.facts?JSON.stringify(c.facts,null,2):'Evidence unavailable')
+  node(card,'p','Operation '+c.operation+' · '+(c.digest||'Insufficient evidence'))
+  if(c.receipt)node(card,'strong','Simulated receipt '+c.receipt)
+  if(['supervisor','security'].includes(v.role)&&['pending','ready'].includes(c.state)){
+   const vote=async approve=>{await api('b1/'+c.ticket+'/decision','POST',{digest:c.digest,approve});await load()}
+   if(c.facts&&!(c.approvals||[]).includes(v.role)&&Date.parse(c.expires)>Date.now())button(card,'Approve assignment',()=>vote(true))
+   button(card,'Reject',()=>vote(false),'deny')
+  }
+  const history=node(card,'details');node(history,'summary','Audit history')
+  for(const h of c.audit)node(history,'p',h.at+' · '+h.event+' '+(h.actor||''))
+ }
+}
+by('open').onclick=()=>run(async()=>{if(by('key').value){session++;token=by('key').value;by('key').value=''}await load()})
+by('clear').onclick=reset;window.onpagehide=reset
+</script></html>

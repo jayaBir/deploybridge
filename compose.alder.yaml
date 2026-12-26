@@ -1,0 +1,26 @@
+# Always use a separate project and volume. The default API port can be overridden.
+name: deploybridge-alder
+services:
+  init:
+    environment:
+      ALDER_ONLY: "1"
+  api:
+    networks: [default, dashboard]
+    environment:
+      ALDER_ONLY: "1"
+  worker:
+    profiles: ["unused"]
+  alder:
+    image: deploybridge-foundations:local
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:?}
+      ALDER_REGION: eu-west-1
+      DISPATCH_URL: postgresql+psycopg://db_dispatch:${DISPATCH_PASSWORD:?}@db/${DB_NAME:-bridge}
+    command: ["python","-m","deploybridge.alder_worker"]
+networks:
+  dashboard: {}
+  default:
+    internal: true
