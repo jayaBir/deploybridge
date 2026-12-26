@@ -11,7 +11,7 @@ $env:API_PORT = "18158"
 docker compose -p alder-demo -f compose.yaml -f compose.alder.yaml up --build -d db api alder
 ```
 
-The overlay selects an internal network, project-local PostgreSQL storage, B-only bootstrap, restricted HTTP paths and a separate simulator process with the local dispatcher login. The dispatcher login is dedicated to that database installation. No global analysis worker, model traffic, Jira dispatcher or external ServiceNow endpoint is needed. Never attach an existing shared data volume. The shared regression profile intentionally seeds A and B together for denial tests. The regional label eu-west-1 is synthetic and supplies no geographic attestation.
+The overlay selects an internal database and simulator network, project-local PostgreSQL storage, B-only bootstrap and a separate simulator process with the local dispatcher login. Only the API joins a second bridge for loopback port publishing. The API restricts HTTP paths. The dispatcher login is dedicated to that database installation. No global analysis worker, model traffic, Jira dispatcher or external ServiceNow endpoint is needed. Never attach an existing shared data volume. The shared regression profile intentionally seeds A and B together for denial tests. The regional label eu-west-1 is synthetic and supplies no geographic attestation.
 
 Open [the duty desk](http://127.0.0.1:18158/dashboard). Enter the corresponding existing local fixture bearer privately. Use Sign out between roles. Reload the queue for current state. The UI keeps a token in page memory and sends it only to the same origin. It never provides simulator controls.
 

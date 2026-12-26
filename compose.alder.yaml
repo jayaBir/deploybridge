@@ -5,6 +5,7 @@ services:
     environment:
       ALDER_ONLY: "1"
   api:
+    networks: [default, dashboard]
     environment:
       ALDER_ONLY: "1"
   worker:
@@ -20,5 +21,6 @@ services:
       DISPATCH_URL: postgresql+psycopg://db_dispatch:${DISPATCH_PASSWORD:?}@db/${DB_NAME:-bridge}
     command: ["python","-m","deploybridge.alder_worker"]
 networks:
+  dashboard: {}
   default:
     internal: true
