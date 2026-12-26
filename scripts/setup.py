@@ -39,6 +39,8 @@ def main():
                     )
             return
         for code, name in [("A", "Meadowline Retail"), ("B", "Alder Quay Logistics")]:
+            if os.getenv("ALDER_ONLY") == "1" and code != "B":
+                continue
             tenant = db.scalar(
                 text(
                     "insert into bridge.tenants(name) values(:n) on conflict(name) do update set name=excluded.name returning id"
@@ -53,6 +55,13 @@ def main():
                 db.execute(
                     text(
                         "insert into bridge.targets values(:t,'checkout','MEADOW-1') on conflict do nothing"
+                    ),
+                    dict(t=tenant),
+                )
+            if code == "B":
+                db.execute(
+                    text(
+                        "insert into b1.installations(tenant,region) values(:t,'eu-west-1') on conflict do nothing"
                     ),
                     dict(t=tenant),
                 )
@@ -76,6 +85,23 @@ def main():
                         h=hashlib.sha256(token.encode()).hexdigest(),
                     ),
                 )
+                if code == "B":
+                    seat = {
+                        "source": "analyst",
+                        "reader": "supervisor",
+                        "manager": "security",
+                    }[role]
+                    db.execute(
+                        text("""insert into b1.roster(tenant,principal,person,membership,seat,enroll)
+                    values(:t,:p,gen_random_uuid(),:r,:s,:admin) on conflict do nothing"""),
+                        dict(
+                            t=tenant,
+                            p=principal,
+                            r=role,
+                            s=seat,
+                            admin=role == "manager",
+                        ),
+                    )
                 if role == "source":
                     db.execute(
                         text(

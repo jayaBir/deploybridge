@@ -29,6 +29,14 @@ jobs:
       - run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 git /repo --redact
       - run: python scripts/local_env.py
       - run: docker compose build api
+      - name: Regional B1 browser walkthrough with offline simulator
+        env:
+          API_PORT: "18158"
+        run: |
+          docker compose -p alder-review -f compose.yaml -f compose.alder.yaml up -d db api alder
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18158/ready
+          python scripts/alder_browser.py
+          docker compose -p alder-review -f compose.yaml -f compose.alder.yaml down
       - run: docker compose up --wait db
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test alembic downgrade base
@@ -38,12 +46,21 @@ jobs:
       - run: docker compose run --rm --no-deps test alembic upgrade 0005
       - run: docker compose run --rm --no-deps test alembic upgrade 0006
       - run: docker compose run --rm --no-deps test alembic upgrade 0007
+      - run: docker compose run --rm --no-deps test alembic upgrade 0008
+      - run: docker compose run --rm --no-deps test alembic upgrade head
+      - run: docker compose run --rm --no-deps test alembic downgrade 0008
       - run: docker compose run --rm --no-deps test alembic upgrade head
       - run: docker compose run --rm --no-deps test alembic downgrade 0007
       - run: docker compose run --rm --no-deps test alembic upgrade head
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test
       - run: docker compose run --rm --no-deps test python scripts/evaluate.py
+      - name: B1 simulated grant expiry, lost response and restart reconciliation
+        run: |
+          docker compose run --rm --no-deps test python scripts/b1_demo.py
+          docker compose restart db
+          docker compose up --wait db
+          docker compose run --rm --no-deps test python scripts/b1_demo.py --resume
       - run: docker compose up -d api worker
       - run: python scripts/demo.py
       - run: docker compose restart api worker db

@@ -5,18 +5,20 @@ import os
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from deploybridge import alder
 from deploybridge.config import engine
 from deploybridge.evidence import PASSAGES, Passage, Receipt, Upload, publish
 from deploybridge.intake import Problem, accept, canonical
@@ -39,6 +41,19 @@ async def correlate(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     request.state.id = uuid4()
+    if os.getenv("ALDER_ONLY") == "1" and not (
+        request.url.path
+        in {
+            "/live",
+            "/ready",
+            "/dashboard",
+            "/v1/config",
+            "/v1/config/preview",
+            "/v1/b1",
+        }
+        or request.url.path.startswith("/v1/b1/")
+    ):
+        return error(request, 404, "not_found")
     response = await call_next(request)
     response.headers["X-Request-ID"] = str(request.state.id)
     logging.getLogger("uvicorn.error").info(
@@ -413,3 +428,70 @@ def accept_webhook(token: str, event: Event, request_id: UUID) -> tuple[Accepted
         ):
             raise Problem(401, "invalid_webhook")
         return accept(db, user.tenant, event, event.event_id, request_id)
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard() -> HTMLResponse:
+    return HTMLResponse(
+        Path(__file__).with_name("dashboard.html").read_text(encoding="utf8"),
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
+        },
+    )
+
+
+@app.get("/v1/b1")
+def duty_queue(db: DB, response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return alder.snapshot(db)
+
+
+@app.get("/v1/config")
+def config_view(db: DB, response: Response) -> dict[str, object]:
+    view = alder.snapshot(db)
+    if not view["admin"]:
+        raise Problem(403, "admin_required")
+    response.headers["Cache-Control"] = "no-store"
+    return {key: view[key] for key in ("revision", "region", "config", "changes")}
+
+
+@app.post("/v1/config/preview")
+def preview(
+    profile: alder.Profile, db: DB, if_match: Annotated[int, Header()]
+) -> dict[str, object]:
+    return alder.configure(db, profile, if_match, None)
+
+
+@app.put("/v1/config")
+def activate(
+    profile: alder.Profile,
+    db: DB,
+    if_match: Annotated[int, Header()],
+    x_review_digest: Annotated[str, Header(pattern="^[0-9a-f]{64}$")],
+) -> dict[str, object]:
+    return alder.configure(db, profile, if_match, x_review_digest)
+
+
+@app.post("/v1/b1/import")
+def import_events(export: alder.Export, db: DB) -> list[str]:
+    results = []
+    for row in alder.normalize(export.content):
+        state = db.scalar(
+            text("select b1.intake(:ticket,:depot,:observed,:gateway,:carrier)"), row
+        )
+        if not state:
+            raise Problem(409, "intake_denied")
+        results.append(str(state))
+    return results
+
+
+@app.post("/v1/b1/{ticket}/decision")
+def vote(ticket: str, decision: alder.Vote, db: DB) -> dict[str, str]:
+    state = db.scalar(
+        text("select b1.decide(:ticket,:digest,:approve)"),
+        dict(ticket=ticket, **decision.model_dump()),
+    )
+    if not state:
+        raise Problem(409, "decision_denied")
+    return {"state": str(state)}

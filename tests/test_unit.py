@@ -353,3 +353,26 @@ def test_dispatch_loop_sanitizes_iteration_failure(monkeypatch, caplog):
     assert len(calls) == 2
     assert "private diagnostic payload" not in caplog.text
     assert "dispatch iteration failed" in caplog.text
+
+
+def test_b1_export_allowlist_and_masking():
+    from deploybridge.alder import normalize
+    from deploybridge.intake import Problem
+
+    header = "ticket,depot,time,gateway,carrier,driver\n"
+    valid = "INC1000000,N01,2025-01-01T12:00:00+03:00,fault,healthy,PRIVATE"
+    rows = normalize(header + valid)
+    assert rows[0]["observed"].isoformat() == "2025-01-01T09:00:00+00:00"
+    assert "PRIVATE" not in str(rows)
+    for export in [
+        header,
+        header.replace("driver", "name") + valid,
+        header + valid.replace("+03:00", ""),
+        header + valid.replace("N01", "=command"),
+        header + valid.replace("healthy", "payload"),
+        header + valid + ",extra",
+        header + (valid + "\n") * 101,
+    ]:
+        with pytest.raises(Problem) as exc:
+            normalize(export)
+        assert exc.value.status == 422
