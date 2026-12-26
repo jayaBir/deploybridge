@@ -34,7 +34,7 @@ jobs:
           API_PORT: "18158"
         run: |
           docker compose -p alder-review -f compose.yaml -f compose.alder.yaml up -d db api alder
-          curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18158/ready
+          curl --fail --retry 20 --retry-all-errors --retry-delay 1 --max-time 5 http://127.0.0.1:18158/ready
           python scripts/alder_browser.py
           docker compose -p alder-review -f compose.yaml -f compose.alder.yaml down
       - run: docker compose up --wait db
