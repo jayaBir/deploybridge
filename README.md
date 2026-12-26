@@ -1,6 +1,10 @@
 # DeployBridge
 
-**Phase 3 is accepted for the local Meadowline A1 demonstration.** All [nine gates](docs/acceptance-criteria.md#phase-3-local-acceptance) passed independent engineering review. Follow the [operator guide](docs/phase3.md) to pause a LangGraph investigation, restart services and exercise approval and rejection with a scripted reviewer, deterministic fixtures and a local recording adapter. No live ticket system is connected.
+**Phase 4 accepted for a single-operator portfolio demonstration.** A signed synthetic checkout alert delivered twice produced one investigation. Deterministic fixtures generated the proposal. After the owner approved it as duty lead, DeployBridge posted one genuine internal comment to a personal Jira Service Management Cloud sandbox. The owner saw it once as an agent and confirmed it was hidden from a customer who could open the request.
+
+See the [sanitized execution evidence](docs/phase4-evidence.md), [nine accepted gates](docs/acceptance-criteria.md#phase-4-single-operator-acceptance) and [operator guide](docs/phase4.md). Live dispatch is off. The demo does not establish production readiness, independent human review or provider-level project isolation.
+
+**Phase 3 is accepted for the local Meadowline A1 demonstration.** All [nine gates](docs/acceptance-criteria.md#phase-3-local-acceptance) passed independent engineering review. Follow the [operator guide](docs/phase3.md) to pause a LangGraph investigation, restart services and exercise approval and rejection with a scripted reviewer, deterministic fixtures and a local recording adapter. This local path makes no live ticket requests.
 
 **Phase 2 accepted for portfolio demonstration.** See the [review results, limitations and acceptance matrix](docs/phase2-review.md). DeployBridge is a proposed incident investigation workspace for on-call teams. Given an alert, an investigator should be able to inspect supporting log events and runbook passages, correct the diagnosis and authorize a specific ticket update. Both customers are simulated. Measured results cover synthetic trials only. Production performance remains unverified.
 
