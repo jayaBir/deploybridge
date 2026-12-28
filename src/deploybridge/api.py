@@ -101,6 +101,8 @@ def session(
     if not credential or len(credential.credentials) > 256:
         raise Problem(401, "invalid_credentials")
     with engine("API_URL").begin() as db:
+        if os.getenv("ALDER_ONLY") == "1":
+            alder.require_region(db)
         db.execute(
             text("select set_config('bridge.token',:token,true)"),
             {"token": credential.credentials},
@@ -129,6 +131,8 @@ def live() -> dict[str, bool]:
 @app.get("/ready")
 def ready() -> dict[str, bool]:
     with engine("API_URL").connect() as db:
+        if os.getenv("ALDER_ONLY") == "1":
+            alder.require_region(db)
         db.execute(text("select id from bridge.jobs limit 0"))
     return {"ready": True}
 

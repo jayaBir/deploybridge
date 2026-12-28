@@ -2,6 +2,7 @@
 
 import csv
 import json
+import os
 import re
 from datetime import UTC, datetime
 from io import StringIO
@@ -75,10 +76,22 @@ def normalize(content: str) -> list[dict[str, str | datetime]]:
     raise Problem(422, "invalid_export")
 
 
+def require_region(db: Connection, tenant: UUID | None = None) -> UUID:
+    installed = db.scalar(text("select b1.regional()"))
+    if not isinstance(installed, UUID) or (tenant is not None and installed != tenant):
+        raise Problem(503, "regional_database_mismatch")
+    return installed
+
+
 def snapshot(db: Connection) -> dict[str, object]:
     view = db.scalar(text("select b1.dashboard()"))
     if not isinstance(view, dict):
         raise Problem(403, "roster_required")
+    for case in view["queue"]:
+        if case["state"] == "stale":
+            case["reason"] = (
+                "Configuration changed. This proposal is no longer actionable."
+            )
     return view
 
 
@@ -103,7 +116,8 @@ def configure(
 class SimulatedServiceNow:
     """Explicit operator calls only. Re-entry after an uncertain result is lookup-only."""
 
-    def __init__(self, tenant: UUID, region: str) -> None:
+    def __init__(self, tenant: UUID, region: str, *, dedicated: bool = False) -> None:
+        self.dedicated = dedicated or os.getenv("ALDER_ONLY") == "1"
         self.tenant = tenant
         self.region = region
 
@@ -113,6 +127,8 @@ class SimulatedServiceNow:
         fault: Literal["none", "lost", "ambiguous", "renewal"] = "none",
     ) -> str:
         with engine("DISPATCH_URL").begin() as db:
+            if self.dedicated:
+                require_region(db, self.tenant)
             state = db.scalar(
                 text("select b1.simulate(:tenant,:ticket,:region,:fault)"),
                 dict(
@@ -123,6 +139,8 @@ class SimulatedServiceNow:
 
     def purge(self) -> int:
         with engine("DISPATCH_URL").begin() as db:
+            if self.dedicated:
+                require_region(db, self.tenant)
             count = db.scalar(
                 text("select b1.purge(:tenant,:region)"),
                 dict(tenant=self.tenant, region=self.region),

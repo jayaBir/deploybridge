@@ -1,6 +1,8 @@
 """Runtime database roles against a disposable PostgreSQL installation."""
 
 import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -8,12 +10,14 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
 from deploybridge.alder import HEADER, PLAYBOOK, SimulatedServiceNow
 from deploybridge.alder_worker import process
 from deploybridge.api import app
 from deploybridge.config import engine
+from deploybridge.intake import Problem
 
 web = TestClient(app)
 region = "eu-west-1"
@@ -261,7 +265,11 @@ def test_dispatch_denials(adapter, change):
         sql("update b1.installations set valid_until=now()")
     else:
         sql(change)
-    assert adapter.assign(key, "renewal") == "manual"
+    if change == "revision":
+        assert view()["queue"][0]["state"] == "stale"
+        assert adapter.assign(key, "renewal") == "denied"
+    else:
+        assert adapter.assign(key, "renewal") == "manual"
     assert adapter.assign(key) == "denied"
     assert sql("select count(*) from b1.assignments") == 0
 
@@ -284,8 +292,45 @@ def test_concurrent_dispatch(adapter, fault):
     assert sql("select count(*) from b1.assignments") == int(expected == "recorded")
 
 
-def test_regional_worker(adapter, monkeypatch):
-    monkeypatch.setenv("ALDER_ONLY", "1")
+def bootstrap(step, allowed=True):
+    result = subprocess.run(
+        [sys.executable, "scripts/setup.py", step], capture_output=True
+    )
+    if allowed:
+        assert result.returncode == 0, result.stderr[-300:]
+    else:
+        assert result.returncode != 0
+        assert (
+            b"Refusing to adopt" in result.stderr
+            or b"identity mismatch" in result.stderr
+        )
+
+
+@pytest.fixture
+def regional(monkeypatch):
+    name = "alder_test_" + uuid4().hex
+    admin = engine("MIGRATION_URL")
+    with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as db:
+        db.execute(text(f"create database {name}"))
+    try:
+        with monkeypatch.context() as patch:
+            for setting in ("MIGRATION_URL", "API_URL", "DISPATCH_URL"):
+                url = make_url(os.environ[setting]).set(database=name)
+                patch.setenv(setting, url.render_as_string(hide_password=False))
+            patch.setenv("ALDER_ONLY", "1")
+            engine.cache_clear()
+            bootstrap("roles")
+            subprocess.run(["alembic", "upgrade", "head"], check=True)
+            bootstrap("seed")
+            assert sql("select b1.regional()") == sql("select id from bridge.tenants")
+            yield
+    finally:
+        engine.cache_clear()
+        with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as db:
+            db.execute(text(f"drop database {name} with (force)"))
+
+
+def test_regional_worker(regional, adapter):
     assert web.get("/v1/incidents", headers=auth("B_READER")).status_code == 404
     assert view()["role"] == "supervisor"
     with pytest.raises(RuntimeError):
@@ -297,6 +342,96 @@ def test_regional_worker(adapter, monkeypatch):
     process(region)
     assert view()["queue"][0]["receipt"].startswith("SIM-")
     assert sql("select count(*) from b1.assignments") == 1
+    sql("update b1.roster set active=false where seat='security'")
+    bootstrap("roles")
+    bootstrap("seed")
+    assert not sql("select active from b1.roster where seat='security'")
+    assert sql("select count(*) from b1.assignments") == 1
+    sql("update bridge.tenants set name='Foreign'")
+    bootstrap("roles", False)
+    assert web.get("/ready").status_code == 503
+    assert sql("select name from bridge.tenants") == "Foreign"
+    sql("update bridge.tenants set name='Alder Quay Logistics'")
+    sql("insert into bridge.tenants(name) values('Unexpected')")
+    bootstrap("seed", False)
+    assert web.get("/v1/b1", headers=auth("B_READER")).status_code == 503
+    with pytest.raises(Problem):
+        process(region)
+    assert sql("select count(*) from bridge.tenants") == 2
+
+
+def test_shared_database_refused(adapter, monkeypatch):
+    ready()
+    before = sql("select jsonb_agg(to_jsonb(c)) from b1.cases c")
+    monkeypatch.setenv("ALDER_ONLY", "1")
+    for step in ("roles", "seed"):
+        bootstrap(step, False)
+    assert web.get("/ready").status_code == 503
+    assert web.get("/v1/b1", headers=auth("B_MANAGER")).status_code == 503
+    with pytest.raises(Problem):
+        process(region)
+    with pytest.raises(Problem):
+        SimulatedServiceNow(adapter.tenant, region).assign(key)
+    assert sql("select jsonb_agg(to_jsonb(c)) from b1.cases c") == before
+    assert sql("select count(*) from b1.assignments") == 0
+
+
+@pytest.mark.parametrize("votes", [0, 1, 2])
+def test_stale_proposals(adapter, votes):
+    for role in ["B_READER", "B_MANAGER"][:votes]:
+        assert decide(role).status_code == 200
+    before = view()["queue"][0]
+    assert enroll(config, rev=1).status_code == 200
+    after = view()["queue"][0]
+    assert after["state"] == "stale" and "Configuration changed" in after["reason"]
+    assert after["audit"][:-1] == before["audit"]
+    assert after["audit"][-1]["event"] == "configuration changed from revision 1 to 2"
+    for field in ("operation", "digest", "approvals", "revision", "destination"):
+        assert after[field] == before[field]
+    assert decide("B_MANAGER").status_code == 409
+    assert decide(approve=False).status_code == 409
+    assert adapter.assign(key) == "denied"
+    assert sql("select count(*) from b1.assignments") == 0
+
+
+def test_upgrade_retires_existing_ready_case(adapter):
+    ready()
+    before = view()["queue"][0]
+    subprocess.run(["alembic", "downgrade", "0009"], check=True)
+    try:
+        assert enroll(config, rev=1).status_code == 200
+        assert sql("select state from b1.cases") == "ready"
+    finally:
+        subprocess.run(["alembic", "upgrade", "head"], check=True)
+    after = view()["queue"][0]
+    assert after["state"] == "stale"
+    assert after["operation"] == before["operation"]
+    assert after["approvals"] == before["approvals"]
+    assert after["audit"][:-1] == before["audit"]
+    assert adapter.assign(key) == "denied"
+
+
+def test_uncertain_across_revision(adapter):
+    ready()
+    assert adapter.assign(key, "lost") == "uncertain"
+    before = view()["queue"][0]
+    assert enroll(config, rev=1).status_code == 200
+    assert view()["queue"][0] == before
+    assert adapter.assign(key) == "recorded"
+    assert view()["queue"][0]["operation"] == before["operation"]
+    assert sql("select count(*) from b1.assignments") == 1
+
+
+def test_membership_changed_after_approval(adapter):
+    ready()
+    try:
+        assert sql("""update bridge.memberships set role='manager' where principal in
+          (select principal from b1.decisions where seat='supervisor') returning principal""")
+        assert adapter.assign(key) == "manual"
+        assert sql("select count(*) from b1.assignments") == 0
+    finally:
+        sql("""update bridge.memberships set role='reader' where principal in
+          (select principal from b1.decisions where seat='supervisor')""")
 
 
 def test_revocation_before_second_vote(adapter):

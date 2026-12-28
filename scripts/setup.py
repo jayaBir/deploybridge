@@ -11,10 +11,39 @@ from sqlalchemy.engine import make_url
 from deploybridge.config import engine
 
 
+def verify_database(db, bootstrap):
+    dedicated = os.getenv("ALDER_ONLY") == "1"
+    pinned = db.scalar(
+        text("select to_regclass('b1.deployment') is not null")
+    ) and db.scalar(text("select exists(select from b1.deployment)"))
+    if pinned:
+        if not dedicated or db.scalar(text("select b1.regional()")) is None:
+            raise SystemExit("Regional database identity mismatch")
+        # Reopening a verified installation must not restore withdrawn access.
+        return True
+    if not dedicated:
+        return False
+    if bootstrap:
+        occupied = db.scalar(
+            text("""select exists(
+            select from pg_namespace where nspname not in ('public','information_schema') and nspname !~ '^pg_'
+            union all select from pg_class where relnamespace='public'::regnamespace
+            union all select from pg_proc where pronamespace='public'::regnamespace)""")
+        )
+    else:
+        db.execute(text("lock table bridge.tenants in share row exclusive mode"))
+        occupied = db.scalar(text("select exists(select from bridge.tenants)"))
+    if occupied:
+        raise SystemExit("Refusing to adopt an existing database for Alder Quay")
+    return False
+
+
 def main():
     if os.environ["APP_ENV"] not in ("development", "test"):
         raise SystemExit("Local bootstrap requires development or test mode")
     with engine("MIGRATION_URL").begin() as db:
+        if verify_database(db, sys.argv[1] == "roles"):
+            return
         if sys.argv[1] == "roles":
             if not db.scalar(text("select 1 from pg_roles where rolname='db_queue'")):
                 db.execute(text("create role db_queue nologin nosuperuser nobypassrls"))
@@ -109,6 +138,13 @@ def main():
                         ),
                         dict(t=tenant, p=principal),
                     )
+        if os.getenv("ALDER_ONLY") == "1":
+            db.execute(
+                text("insert into b1.deployment(tenant) values(:tenant)"),
+                dict(tenant=tenant),
+            )
+            if db.scalar(text("select b1.regional()")) != tenant:
+                raise SystemExit("Regional installation rejected")
 
 
 if __name__ == "__main__":

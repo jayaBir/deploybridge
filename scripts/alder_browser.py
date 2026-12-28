@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.error import URLError
@@ -64,13 +65,55 @@ def walkthrough(session):
     )
     call(session + "/url", {"url": URL})
     expect("Load queue")
+    if sys.argv[1:] == ["--stale"]:
+        # The CI stack starts the simulator only after this deterministic race boundary.
+        login("MANAGER", "SECURITY")
+        js("document.querySelector('summary').click()")
+        click("Preview routes")
+        expect("gateway_fault")
+        click("Enable reviewed revision")
+        expect("revision 1")
+        login("SOURCE", "ANALYST")
+        js(
+            """document.querySelector('textarea').value='ticket,depot,time,gateway,carrier,driver\\nINC4000001,S01,'+new Date(Date.now()-5000).toISOString()+',fault,healthy,discard_me'"""
+        )
+        click("Queue incidents")
+        expect("INC4000001")
+        for role, seat, status in [
+            ("READER", "SUPERVISOR", "Approved by supervisor"),
+            ("MANAGER", "SECURITY", "READY"),
+        ]:
+            login(role, seat)
+            click("Approve assignment")
+            expect(status)
+        login("SOURCE", "ANALYST")
+        js(
+            """document.querySelector('textarea').value='ticket,depot,time,gateway,carrier,driver\\nINC4000002,N01,'+new Date(Date.now()-5000).toISOString()+',fault,healthy,discard_me'"""
+        )
+        click("Queue incidents")
+        expect("PENDING")
+        login("MANAGER", "SECURITY")
+        assert contains("Approve assignment") and contains("READY")
+        js("document.querySelector('summary').click()")
+        click("Preview routes")
+        expect("gateway_fault")
+        click("Enable reviewed revision")
+        expect("revision 2")
+        for role, seat in [("MANAGER", "SECURITY"), ("READER", "SUPERVISOR")]:
+            login(role, seat)
+            assert js("""const cards=[...document.querySelectorAll('article')];
+              return cards.length===2 && cards.every(c=>c.innerText.includes('STALE') &&
+                c.innerText.includes('Configuration changed') && !c.querySelector('button'))""")
+            assert contains("Approved by security, supervisor")
+        print("Pending and ready proposals retired without approval controls")
+        return
     login("MANAGER", "SECURITY")
     js("document.querySelector('summary').click()")
     click("Preview routes")
     expect("gateway_fault")
     assert contains("OPS-SOUTH") and contains("hold")
     click("Enable reviewed revision")
-    expect("revision 1")
+    expect("revision 3")
     login("SOURCE", "ANALYST")
     assert not contains("Regional onboarding")
     js(
@@ -91,7 +134,13 @@ def walkthrough(session):
     assert not contains("Approve assignment")
     login("MANAGER", "SECURITY")
     click("Approve assignment")
-    expect("Approved by security, supervisor")
+    wait(
+        lambda: js(
+            """return [...document.querySelectorAll('article')].some(c=>
+            c.innerText.includes('INC5000001') && c.innerText.includes('Approved by security, supervisor'))"""
+        ),
+        "Missing current assignment approvals",
+    )
     for _ in range(25):
         if contains("Simulated receipt SIM-"):
             break

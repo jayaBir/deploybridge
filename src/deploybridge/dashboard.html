@@ -49,12 +49,13 @@ async function load(){
  for(const c of v.queue){
   const card=node(desk,'article'),head=node(card,'div');head.className='row'
   node(head,'b',c.ticket+' → '+(c.destination||'Manual triage'));node(head,'strong',c.state.toUpperCase())
+  if(c.reason)node(card,'p',c.reason)
   node(card,'p','Approved by '+((c.approvals||[]).join(', ')||'no reviewers')+' · deadline '+c.expires)
   node(card,'p',c.playbook+' (revision '+c.revision+')')
   node(card,'pre',c.facts?JSON.stringify(c.facts,null,2):'Evidence unavailable')
   node(card,'p','Operation '+c.operation+' · '+(c.digest||'Insufficient evidence'))
   if(c.receipt)node(card,'strong','Simulated receipt '+c.receipt)
-  if(['supervisor','security'].includes(v.role)&&['pending','ready'].includes(c.state)){
+  if(c.revision===v.revision&&['supervisor','security'].includes(v.role)&&['pending','ready'].includes(c.state)){
    const vote=async approve=>{await api('b1/'+c.ticket+'/decision','POST',{digest:c.digest,approve});await load()}
    if(c.facts&&!(c.approvals||[]).includes(v.role)&&Date.parse(c.expires)>Date.now())button(card,'Approve assignment',()=>vote(true))
    button(card,'Reject',()=>vote(false),'deny')

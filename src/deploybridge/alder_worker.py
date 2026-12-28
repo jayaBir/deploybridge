@@ -7,18 +7,19 @@ import time
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from deploybridge.alder import SimulatedServiceNow
+from deploybridge.alder import SimulatedServiceNow, require_region
 from deploybridge.config import engine
 
 
 def process(region: str) -> None:
     with engine("DISPATCH_URL").connect() as db:
+        tenant = require_region(db)
         work = db.execute(
             text("select * from b1.work(:region)"), dict(region=region)
         ).all()
-    if not work:
+    if not work or any(row.customer != tenant for row in work):
         raise RuntimeError("Missing regional installation")
-    adapter = SimulatedServiceNow(work[0].customer, region)
+    adapter = SimulatedServiceNow(tenant, region, dedicated=True)
     adapter.purge()
     for row in work:
         if row.incident:

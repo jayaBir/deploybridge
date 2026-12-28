@@ -33,8 +33,10 @@ jobs:
         env:
           API_PORT: "18158"
         run: |
-          docker compose -p alder-review -f compose.yaml -f compose.alder.yaml up -d db api alder
+          docker compose -p alder-review -f compose.yaml -f compose.alder.yaml up -d db api
           curl --fail --retry 20 --retry-all-errors --retry-delay 1 --max-time 5 http://127.0.0.1:18158/ready
+          python scripts/alder_browser.py --stale
+          docker compose -p alder-review -f compose.yaml -f compose.alder.yaml up -d --no-deps alder
           python scripts/alder_browser.py
           docker compose -p alder-review -f compose.yaml -f compose.alder.yaml down
       - run: docker compose up --wait db
@@ -47,6 +49,9 @@ jobs:
       - run: docker compose run --rm --no-deps test alembic upgrade 0006
       - run: docker compose run --rm --no-deps test alembic upgrade 0007
       - run: docker compose run --rm --no-deps test alembic upgrade 0008
+      - run: docker compose run --rm --no-deps test alembic upgrade 0009
+      - run: docker compose run --rm --no-deps test alembic upgrade head
+      - run: docker compose run --rm --no-deps test alembic downgrade 0009
       - run: docker compose run --rm --no-deps test alembic upgrade head
       - run: docker compose run --rm --no-deps test alembic downgrade 0008
       - run: docker compose run --rm --no-deps test alembic upgrade head

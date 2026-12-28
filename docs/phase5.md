@@ -4,6 +4,10 @@ Phase 5 review candidate. Use synthetic data only. The B1 provider, OAuth grant,
 
 ## Regional installation
 
+Use only a fresh empty database or the original verified regional installation. Before role setup or migration, the installer rejects populated unmarked databases, including old B-only volumes and the A/B regression stack. Schema 0010 pins the tenant UUID and database name during first regional enrollment. Reopening that installation skips identity seeding, including previously withdrawn roles. Readiness, authenticated data access, worker selection, purge and simulated assignment check the sole tenant, pin, name, region and worker login. Stop on a mismatch. Preserve the volume and inspect the deployment settings with the database owner. Never rename a tenant, clear records or insert a pin to force adoption. An older deployment needs a separately reviewed migration or a fresh isolated demo.
+
+Changing the configuration atomically retires pending and ready proposals. Load the queue again after another operator changes the revision. Retired cards show STALE and a configuration-change reason without approval or rejection controls. An older open page cannot submit a stale decision successfully. Previous votes, operation IDs and audit events remain. Uncertain operations still permit receipt lookup against the original assignment only.
+
 Use an existing development environment from the [foundation guide](backend-foundations.md). Keep its local inputs outside Git. Reserve a fresh project name and volume. In PowerShell at the repository root run
 
 ```powershell
@@ -50,5 +54,7 @@ docker compose run --rm --no-deps test python scripts/b1_demo.py --resume
 The first script starts with a valid grant, approves as supervisor, forces expiry, approves as security and simulates loss after one assignment. Resume requires an uncertain case without a published receipt, reconciles, verifies the same operation, checks exactly one renewal and one effect, and denies another send. [CI](../.github/workflows/ci.yml) also runs the [A1 recording lifecycle](phase3.md), prior-schema upgrades, empty downgrade and packaging checks. Schema 0009 refuses downgrade after activation. Restore an authorized regional backup into an isolated database and reconcile history before resuming any processing.
 
 ## Boundaries for review
+
+For focused verification, run `docker compose run --rm --no-deps test pytest -q tests/test_alder.py` after test initialization in the disposable project above. The regional test creates and removes its own temporary PostgreSQL database. The CI browser step runs `python scripts/alder_browser.py --stale` before starting the simulator, then runs the original receipt walkthrough. Schema 0010 blocks downgrade when a deployment pin or stale history exists. Preserve a backup and use an isolated restore in that case.
 
 No real ServiceNow or OAuth request, provider assurance, real-person identity verification, live customer data or production deployment. Confirm provider grant support, dedicated regional secrets and identity lifecycle, duty roster, regional terms, retention exceptions, audit and backup deletion before any real deployment. The local fixtures reuse development login settings across isolated test projects. Separate production credentials and a verified identity directory would be required. The profile permits a fixed playbook per revision, no free-form instructions. The queue is a small demonstration snapshot without paging or push updates. All Phase 4 limitations remain in force.

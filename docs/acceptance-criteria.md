@@ -78,6 +78,8 @@ Owner acceptance remains open. Use the [B1 instructions](phase5.md) and the exac
 |Separation|Reject linked people, self approval, duplicate seats, changed roster, evidence revocation and expired approvals|
 |Simulation|Expire grant between decisions, renew once, reconcile one effect across restart and suppress concurrent duplicates|
 |Isolation|Deny foreign bearer and forged tenant, direct table access and mismatched worker region|
+|Regional identity|Reject a shared, unmarked, foreign or contaminated installation before processing. Preserve stored data and withdrawn access on restart|
+|Revision change|Retire pending and ready proposals with reason and no actions. Preserve votes and operation IDs, reconcile uncertain work and deny dispatch after membership change|
 |Dashboard|Inspect role controls, timeline, evidence, approvals, receipt and redaction using the walkthrough|
 |Regression|Windows unit, real PostgreSQL, earlier migrations, wheel smoke, typing, Ruff, scans and A1 recording lifecycle|
 
