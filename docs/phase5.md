@@ -1,6 +1,6 @@
 # Alder Quay Logistics · B1 operator guide
 
-Phase 5 review candidate. Use synthetic data only. The B1 provider, OAuth grant, renewal, assignment and receipt are PostgreSQL simulations. The two-person demonstration exercises distinct synthetic people. It supplies no human approval or provider evidence. A1 retains its separate recording demo and the [historical Jira sandbox evidence](phase4-evidence.md). Leave live connectors disabled.
+Phase 5 is [accepted for the portfolio demonstration](acceptance-criteria.md#phase-5-portfolio-acceptance). Use synthetic data only. The B1 provider, OAuth grant, renewal, assignment and receipt are PostgreSQL simulations. The two-person demonstration exercises distinct synthetic people. It supplies no human approval or provider evidence. A1 retains its separate recording demo and the [historical Jira sandbox evidence](phase4-evidence.md). Leave live connectors disabled.
 
 ## Regional installation
 
