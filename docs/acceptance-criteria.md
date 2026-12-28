@@ -65,3 +65,24 @@ The owner accepted all nine gates for the Meadowline A1 single-operator portfoli
 |I · Engineering checks|Accepted|[Implementation CI](https://github.com/jayaBir/deploybridge/actions/runs/51589051165) passed regression, migration, restart, packaging, typing, lint and security checks.|
 
 Production still requires verified provider-level isolation and independent human separation of duties. Separate API read-back is machine evidence. Acceptance grants no future write, paid service or deployment authority.
+
+## Phase 5 portfolio acceptance
+
+The owner accepted all gates below after independent engineering review of [implementation 0ddacfe](https://github.com/jayaBir/deploybridge/commit/0ddacfe475266c0bdd7810318c567fe4b4830d0e) on [PR #5](https://github.com/jayaBir/deploybridge/pull/5). This approval covers only the offline portfolio demonstration.
+
+The reviewed [Windows job](https://github.com/jayaBir/deploybridge/actions/runs/52338720305/job/161876169658) passed 29 tests. The [Linux job](https://github.com/jayaBir/deploybridge/actions/runs/52338720305/job/161876170043) passed 150 tests, including real PostgreSQL checks. The browser walkthrough verified that both reviewer roles saw stale proposals without action buttons. B1 reconciled one simulated assignment after restart and denied a duplicate. A1 used the recording adapter. Follow the [B1 instructions](phase5.md) to reproduce the checks.
+
+|Accepted gate|Verification|
+|---|---|
+|Profile and onboarding|Preview both signal paths per alias, reject wrong region or mapping, replay the same revision and reject stale updates|
+|Evidence|Normalize to UTC, drop driver IDs, hold conflicting and unknown signals, shorten retention, hide and purge expired facts|
+|Routing|At least 90% correct destinations over the four approved alias fixtures and zero inference requests by construction|
+|Separation|Reject linked people, self approval, duplicate seats, changed roster, evidence revocation and expired approvals|
+|Simulation|Expire grant between decisions, renew once, reconcile one effect across restart and suppress concurrent duplicates|
+|Isolation|Deny foreign bearer and forged tenant, direct table access and mismatched worker region|
+|Regional identity|Reject a shared, unmarked, foreign or contaminated installation before processing. Preserve stored data and withdrawn access on restart|
+|Revision change|Retire pending and ready proposals with reason and no actions. Preserve votes and operation IDs, reconcile uncertain work and deny dispatch after membership change|
+|Dashboard|Inspect role controls, timeline, evidence, approvals, receipt and redaction using the walkthrough|
+|Regression|Windows unit, real PostgreSQL, earlier migrations, wheel smoke, typing, Ruff, scans and A1 recording lifecycle|
+
+ServiceNow and OAuth remain simulated. Synthetic identities demonstrate the approval policy without establishing real-world separation of duties. Regional checks cannot certify residency or detect an identically named exact database clone. Unmarked installations need separate migration review. Refresh open dashboards after configuration changes. The server rejects stale decisions immediately. All earlier security controls and production limitations remain in force. Live dispatch stays disabled.

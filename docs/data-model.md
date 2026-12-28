@@ -32,3 +32,7 @@ Migration 0006 adds bridge.targets for the synthetic checkout mapping. The a1 sc
 ## Phase 4
 
 Migration 0008 adds an optional all-or-none sandbox mapping to bridge.targets. The proposal trigger binds its target and random operation before digest computation. The approving outbox inherits that UUID. Forced-RLS a1.remote references the tenant and outbox operation, retaining a monotonic epoch, due time, irreversible posted_possible flag, sanitized fault and verified reference. The dispatcher uses definer routines only. Recording comments and receipts remain local. No credential or response body is stored in the new table.
+
+## Schema 0009
+
+One B1 installation per worker login binds an operator-managed roster to existing tenant memberships. Each roster entry links an account to a stable person and seat. Profiles are append-only by tenant and revision. Cases use tenant and synthetic incident number as durable identity. The operation UUID and digest bind ticket, tenant, destination, submitter person, deadline, normalized evidence and exact profile (including playbook). Evidence has a separate deletion deadline. Decisions are unique per ticket by seat, person and principal. History records actor and transition time. The simulated assignment ledger enforces one effect per tenant ticket and one operation UUID. The dashboard exposes a receipt only after verified recording. Expired evidence leaves a ticket tombstone preventing replay as new work.
