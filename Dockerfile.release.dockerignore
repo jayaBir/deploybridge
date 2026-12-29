@@ -1,0 +1,15 @@
+**
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!src/
+!src/deploybridge/
+!src/deploybridge/*.py
+!src/deploybridge/dashboard.html
+!migrations/
+!migrations/env.py
+!migrations/versions/
+!migrations/versions/*.sql
+!migrations/versions/*.py
+**/__pycache__/
+**/*.pyc

@@ -59,6 +59,7 @@ jobs:
       - run: docker compose run --rm --no-deps test alembic upgrade head
       - run: docker compose run --rm init
       - run: docker compose run --rm --no-deps test
+      - run: docker compose run --rm --no-deps test python scripts/migration_smoke.py
       - run: docker compose run --rm --no-deps test python scripts/evaluate.py
       - name: B1 simulated grant expiry, lost response and restart reconciliation
         run: |
@@ -83,3 +84,7 @@ jobs:
           python scripts/a1_demo.py --resume
           test "$(docker compose exec -T db psql -U postgres -d bridge_test -Atc 'select count(*) from a1.comments')" = 1
           test "$(docker compose exec -T db psql -U postgres -d bridge_test -Atc 'select count(*) from a1.receipts')" = 1
+      - name: Restore disposable PostgreSQL backup and verify rollback
+        run: |
+          docker compose --profile a1 -f compose.yaml -f compose.a1.yaml stop api worker dispatcher
+          docker compose exec -T db bash < scripts/recover.sh

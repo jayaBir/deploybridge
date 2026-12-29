@@ -7,3 +7,13 @@
 __pycache__
 .*_cache
 artifacts
+infra
+**/.terraform
+**/*.tfstate*
+**/*.tfvars*
+**/*.tfplan
+**/*.dump
+**/*.pem
+**/*.key
+**/.aws
+**/secrets

@@ -1,0 +1,57 @@
+name: Approved GHCR release
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Owner-approved tested main SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ghcr-release
+  cancel-in-progress: false
+jobs:
+  deliver:
+    if: github.repository == 'jayaBir/deploybridge' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require green main workflows on this revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in ci.yml infrastructure.yml; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')
+            test "$result" = success
+          done
+      - run: bash scripts/release.sh
+      - name: Publish commit version and verify content address
+        env:
+          PACKAGE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=ghcr.io/jayabir/deploybridge
+          tag="$repo:sha-$GITHUB_SHA"
+          export DOCKER_CONFIG=$(mktemp -d)
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          echo "$PACKAGE_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          if output=$(docker manifest inspect "$tag" 2>&1); then
+            echo "Existing version. Refusing overwrite."
+            exit 1
+          fi
+          grep -Eiq 'manifest unknown|no such manifest|name unknown' <<<"$output"
+          docker tag "deploybridge-release:$GITHUB_SHA" "$tag"
+          docker push "$tag"
+          ref=$(docker image inspect "$tag" --format '{{index .RepoDigests 0}}')
+          [[ "$ref" =~ ^ghcr.io/jayabir/deploybridge@sha256:[a-f0-9]{64}$ ]]
+          docker pull "$ref"
+          test "$(docker image inspect "$ref" --format '{{.Id}}')" = "$(docker image inspect "deploybridge-release:$GITHUB_SHA" --format '{{.Id}}')"
+          echo "Verified $ref" >> "$GITHUB_STEP_SUMMARY"
