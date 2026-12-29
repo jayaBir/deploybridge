@@ -6,9 +6,10 @@ rev=$(git rev-parse HEAD)
 epoch=$(git show -s --format=%ct "$rev")
 image="deploybridge-release:$rev"
 archive=$(mktemp)
-trap 'rm -f "$archive"' EXIT
+builder=$(docker buildx create --driver docker-container --driver-opt image=moby/buildkit:v0.26.2@sha256:de10faf919fc71ba4eb1dd7bd6449566d012b0c9436b1c61bfee21d621b009aa)
+trap 'rm -f "$archive"; docker buildx rm "$builder"' EXIT
 build() {
-  docker buildx build --platform linux/amd64 --no-cache --provenance=false \
+  docker buildx build --builder "$builder" --platform linux/amd64 --no-cache --provenance=false \
     --build-arg "SOURCE_DATE_EPOCH=$epoch" --build-arg "REVISION=$rev" \
     --output "type=docker,rewrite-timestamp=true,dest=$archive" -f Dockerfile.release -t "$image" .
   docker load -i "$archive"
