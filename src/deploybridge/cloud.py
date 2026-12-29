@@ -63,31 +63,66 @@ def migrate() -> None:
     from alembic import command
     from alembic.config import Config
 
-    with engine("MIGRATION_URL").connect() as lock:
-        if not lock.scalar(text("select pg_try_advisory_lock(6010)")):
+    with engine("MIGRATION_URL").begin() as lock:
+        if not lock.scalar(text("select pg_try_advisory_xact_lock(6010)")):
             raise RuntimeError("Migration already active")
-        try:
-            if lock.scalar(text("select to_regclass('bridge.tenants') is not null")):
-                if not lock.scalar(
-                    text("select to_regclass('b1.deployment') is not null")
-                ):
-                    raise RuntimeError("Review existing installation before upgrade")
-                if os.environ["ALDER_ONLY"] == "1":
-                    require_region(lock)
-                elif lock.scalar(text("select exists(select from b1.deployment)")):
-                    raise RuntimeError("Unexpected dedicated installation")
-            elif lock.scalar(
-                text("""select exists(
+        dedicated = os.environ["ALDER_ONLY"] == "1"
+        profile = "alder" if dedicated else "meadowline"
+        fresh = not lock.scalar(
+            text("select to_regclass('bridge.tenants') is not null")
+        )
+        if not fresh:
+            if (
+                not lock.scalar(
+                    text("select to_regclass('bridge.cloud_profile') is not null")
+                )
+                or lock.scalar(text("select profile from bridge.cloud_profile"))
+                != profile
+            ):
+                raise RuntimeError("Review existing installation before upgrade")
+            if dedicated:
+                require_region(lock)
+            elif lock.scalar(text("select exists(select from b1.deployment)")):
+                raise RuntimeError("Unexpected dedicated installation")
+        elif lock.scalar(
+            text("""select exists(
                 select from pg_namespace where nspname not in ('public','information_schema') and nspname !~ '^pg_'
                 union all select from pg_class where relnamespace='public'::regnamespace
                  and relkind in ('r','v','m','p','f'))""")
-            ):
-                raise RuntimeError("Unexpected existing database")
-            lock.commit()
-            command.upgrade(Config("alembic.ini"), "head")
-        finally:
-            lock.rollback()
-            lock.execute(text("select pg_advisory_unlock(6010)"))
+        ):
+            raise RuntimeError("Unexpected existing database")
+        cfg = Config("alembic.ini")
+        cfg.attributes["connection"] = lock
+        command.upgrade(cfg, "head")
+        if fresh:
+            lock.execute(
+                text(
+                    "create table bridge.cloud_profile (singleton boolean primary key default true check(singleton), profile text not null check(profile in ('alder','meadowline')))"
+                )
+            )
+            lock.execute(
+                text("insert into bridge.cloud_profile(profile) values(:profile)"),
+                {"profile": profile},
+            )
+            lock.execute(
+                text(
+                    "grant select on bridge.cloud_profile to db_api,db_worker,db_dispatch"
+                )
+            )
+            lock.execute(
+                text(
+                    "create policy pin_read on b1.deployment for select to bridge_migrator using(true)"
+                )
+            )
+        if dedicated:
+            lock.execute(
+                text("revoke execute on all functions in schema a1 from db_dispatch")
+            )
+            lock.execute(
+                text(
+                    "revoke execute on function b1.work(text),b1.simulate(uuid,text,text,text) from db_dispatch"
+                )
+            )
 
 
 def main() -> None:
@@ -97,6 +132,11 @@ def main() -> None:
         migrate()
         return
     with engine(setting).connect() as db:
+        if (
+            db.scalar(text("select profile from bridge.cloud_profile"))
+            != os.environ["PROFILE"]
+        ):
+            raise RuntimeError("Deployment profile mismatch")
         if not db.scalar(
             text("select exists(select from pg_extension where extname='vector')")
         ):

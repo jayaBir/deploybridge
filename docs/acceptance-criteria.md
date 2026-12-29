@@ -86,3 +86,16 @@ The reviewed [Windows job](https://github.com/jayaBir/deploybridge/actions/runs/
 |Regression|Windows unit, real PostgreSQL, earlier migrations, wheel smoke, typing, Ruff, scans and A1 recording lifecycle|
 
 ServiceNow and OAuth remain simulated. Synthetic identities demonstrate the approval policy without establishing real-world separation of duties. Regional checks cannot certify residency or detect an identically named exact database clone. Unmarked installations need separate migration review. Refresh open dashboards after configuration changes. The server rejects stale decisions immediately. All earlier security controls and production limitations remain in force. Live dispatch stays disabled.
+
+## Phase 6 cloud authorization gate
+
+|Requirement|Reproducible check|
+|---|---|
+|Release and delivery|Two no-cache builds with equal image IDs, read-only import and CA smoke, gated GHCR workflow. Actual registry delivery deferred|
+|Infrastructure|Pinned Terraform and AWS provider, format, validate, plan-only mock tests for both profiles and invalid input|
+|Isolation|No public IP, inactive services, distinct execution roles, encrypted private database, regional hostname and command denials|
+|Data and recovery|Non-superuser fresh migrations, profile mismatch denial, regional permission checks, restored ledger and SQL rollback on disposable PostgreSQL|
+|Regression|Windows, Linux, prior migrations, browser, A1 and B1 lifecycle, security, typing and packaging|
+|Owner decision|Review the [cost and inventory packet](phase6.md) and [runbook](phase6-runbook.md) before any cloud mutation|
+
+Release publication, account-specific planning, remote state, real AWS provisioning, RDS recovery, deployment rollback and cloud acceptance are open. Local demonstrations are not cloud evidence.
