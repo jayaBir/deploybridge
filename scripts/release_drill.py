@@ -191,6 +191,7 @@ def drill(candidate, previous, profile):
 
         def launch(image, cmd, scope=profile):
             return start(
+                "--init",
                 "--read-only",
                 "--cap-drop=ALL",
                 "--security-opt",
@@ -214,6 +215,14 @@ def drill(candidate, previous, profile):
                     "AWS_REGION": "eu-west-1" if scope == "alder" else "us-east-1",
                 },
             )
+
+        def stop_services(*containers):
+            docker("stop", "--time", "30", *containers)
+            for cid in containers:
+                # Accept clean shutdown or the default SIGTERM exit, never SIGKILL.
+                status = docker("wait", cid)
+                if status not in {"0", "143"}:
+                    raise RuntimeError(f"Unexpected shutdown status {status}")
 
         def finish(cid, code, reason=""):
             eventually(
@@ -277,12 +286,12 @@ def drill(candidate, previous, profile):
                 )
                 == "503"
             )
-            docker("stop", unbound)
+            stop_services(unbound)
             sql("""insert into bridge.tenants(name) values('Alder Quay Logistics');
                insert into b1.installations(tenant,region) select id,'eu-west-1' from bridge.tenants;
                insert into b1.deployment(tenant) select id from bridge.tenants;""")
             finish(launch(candidate, "migrate"), 0)
-            api(candidate)
+            service = api(candidate)
             retention = launch(candidate, "retention")
             eventually(
                 lambda: (
@@ -299,6 +308,7 @@ def drill(candidate, previous, profile):
                 == "f"
             )
             assert docker("inspect", "-f", "{{.State.Running}}", retention) == "true"
+            stop_services(service, retention)
             print(
                 "Alder restricted TLS bootstrap, missing pin denial, readiness and retention passed"
             )
@@ -333,7 +343,7 @@ def drill(candidate, previous, profile):
                 == "2"
             )
             assert sql("select count(*) from bridge.jobs") == "1"
-            docker("stop", service, worker)
+            stop_services(service, worker)
             return receipt
 
         receipt = exercise(candidate, "create")

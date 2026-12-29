@@ -24,6 +24,8 @@ The drill verifies the prior source revision label and requires two distinct ima
 
 The shared test processes one synthetic incident. It replays the event after service replacement, a custom-format dump restored into a newly created database on the same cluster, and a rejected wrong-profile deployment followed by rollback to the pinned previous image. Each replay must return the original receipt and a single completed job. The dedicated test requires HTTP 503 before pinning, successful readiness after pinning, a TLS maintenance connection and denial of assignment authority. No external dispatch runs. The rollback uses a prior source build, not a historical registry artifact.
 
+The local application containers use Docker's init process for signal forwarding. Stop checks allow 30 seconds and require exit 0 or SIGTERM (143). Forced termination fails the drill. This check covers completed work and idle workers. It does not establish in-flight draining on ECS.
+
 The temporary network, containers, anonymous database volumes and test key files are scoped to the drill and cleaned up on exit. Use only a trusted disposable host since Docker administrators can inspect temporary inputs. If interrupted, inventory resources for the drill's unique network and remove only those belonging to the drill. Keep build output local. No backup, credentials or image archive is uploaded.
 
 ## Delivery controls
