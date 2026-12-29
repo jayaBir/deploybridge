@@ -87,15 +87,19 @@ The reviewed [Windows job](https://github.com/jayaBir/deploybridge/actions/runs/
 
 ServiceNow and OAuth remain simulated. Synthetic identities demonstrate the approval policy without establishing real-world separation of duties. Regional checks cannot certify residency or detect an identically named exact database clone. Unmarked installations need separate migration review. Refresh open dashboards after configuration changes. The server rejects stale decisions immediately. All earlier security controls and production limitations remain in force. Live dispatch stays disabled.
 
-## Phase 6 cloud authorization gate
+## Phase 6 zero-expenditure review
 
-|Requirement|Reproducible check|
+Independent review is pending. Reproduce the checks from the [local runbook](phase6-runbook.md). Use both workflows on the exact PR head. Any skipped mandatory test leaves that gate open.
+
+|Gate|Evidence required|
 |---|---|
-|Release and delivery|Two no-cache builds with equal image IDs, read-only import and CA smoke, gated GHCR workflow. Actual registry delivery deferred|
-|Infrastructure|Pinned Terraform and AWS provider, format, validate, plan-only mock tests for both profiles and invalid input|
-|Isolation|No public IP, inactive services, distinct execution roles, encrypted private database, regional hostname and command denials|
-|Data and recovery|Non-superuser fresh migrations, profile mismatch denial, regional permission checks, restored ledger and SQL rollback on disposable PostgreSQL|
-|Regression|Windows, Linux, prior migrations, browser, A1 and B1 lifecycle, security, typing and packaging|
-|Owner decision|Review the [cost and inventory packet](phase6.md) and [runbook](phase6-runbook.md) before any cloud mutation|
+|Terraform|Locked CLI and provider, formatting, validation and five plan-only mock cases. No real account or remote backend|
+|Reproducibility|Two clean AMD64 builds from one commit yield equal image IDs. Load and run by ID with a read-only filesystem, non-root user and no capabilities|
+|Restricted bootstrap|Actual PostgreSQL logins without admin or RLS bypass privileges, verified TLS, pgvector and profile markers. Unpinned Alder readiness fails. Valid pin permits retention only|
+|Deployment|Release API accepts synthetic intake, worker completes one job, replacement containers return the same receipt. Reject cross-profile startup|
+|Recovery|Restore a custom dump in an isolated local cluster. Verify one durable job, duplicate suppression, ledger and role denials. Separate SQL transaction rollback check|
+|Application rollback|After a rejected rollout run the prior release image by ID against the restored schema and verify original incident, job identity and completion|
+|Regression|All foundations checks including Windows, PostgreSQL, role and migration denials, browser, A1 and B1 lifecycle, security, typing and packaging|
+|Cost and publication|Verify public repository, standard hosted runners and current GHCR billing policy. No write or package publication without separate owner approval|
 
-Release publication, account-specific planning, remote state, real AWS provisioning, RDS recovery, deployment rollback and cloud acceptance are open. Local demonstrations are not cloud evidence.
+Registry publication and pull-by-digest remain pending separate approval and are outside the local acceptance claim. AWS provisioning, ECS rollout and rollback, RDS deployment, snapshot recovery, IAM enforcement and cloud costs are deferred and unverified. No production or Phase 7 authorization follows.

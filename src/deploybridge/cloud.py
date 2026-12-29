@@ -5,7 +5,7 @@ import re
 import sys
 import time
 
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 from sqlalchemy.engine import URL
 
 from deploybridge.alder import SimulatedServiceNow, require_region
@@ -57,6 +57,18 @@ def configure(command: str) -> str:
         query={"sslmode": "verify-full", "sslrootcert": "/app/rds.pem"},
     ).render_as_string(hide_password=False)
     return setting
+
+
+def check_login(db: Connection, expected: str) -> None:
+    restricted = db.scalar(
+        text("""select current_user = :expected and session_user = current_user
+                and rolcanlogin and not (rolsuper or rolbypassrls or rolcreatedb
+                or rolcreaterole or rolreplication)
+                from pg_catalog.pg_roles where rolname = current_user"""),
+        {"expected": expected},
+    )
+    if restricted is not True:
+        raise RuntimeError("Restricted database login required")
 
 
 def migrate() -> None:
@@ -128,6 +140,16 @@ def migrate() -> None:
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) == 2 else ""
     setting = configure(command)
+    with engine(setting).connect() as db:
+        check_login(
+            db,
+            {
+                "api": "db_api",
+                "worker": "db_worker",
+                "retention": "db_dispatch",
+                "migrate": "bridge_migrator",
+            }[command],
+        )
     if command == "migrate":
         migrate()
         return

@@ -1,6 +1,6 @@
-# Phase 6 · infrastructure authorization packet
+# Phase 6 · deferred AWS design and cost reference
 
-**Status: local design and CI only. No provisioned AWS environment or published release.** The approved baseline is 33bfa4447cf6a948ab96d1ceae7efb6f8edea017. This packet requests a future decision. It authorizes no expenditure, external delivery, credentials or live connector.
+**Status: local design and CI only. No provisioned AWS environment or published release.** The approved baseline is 33bfa4447cf6a948ab96d1ceae7efb6f8edea017. This inventory is retained for future planning. AWS provisioning, deployment and RDS recovery are deferred and unverified. The current [zero-expenditure scope](acceptance-criteria.md#phase-6-zero-expenditure-review) uses local containers and free standard CI runners only. It authorizes no expenditure, external delivery, credentials or live connector.
 
 Read the [release, recovery, permissions and teardown runbook](phase6-runbook.md) before reviewing any request.
 
@@ -43,4 +43,4 @@ Run `python scripts/costs.py`. Base includes eight endpoint AZ-hours each hour, 
 
 These are planning estimates, not a spending ceiling. Allow for rounded partial endpoint hours, creation and deletion time, extra rollout tasks, cross-AZ traffic, CPU credits, log retention, requests, image scanning settings, extra backups, manual snapshots, archived versions, billing delays, state storage and tax. No data export, internet gateway, public IPv4, custom KMS keys, paid registry tier or enhanced scanning assumed. Residual storage can continue indefinitely until removed.
 
-**Decision requested later:** authorize a specific account, profile, region, approved digest, deployment window, named teardown operator and maximum budget. Prefer one profile first. Suggest a two-hour timer and $2 per-profile review threshold. Confirm cost alerts before launch, check at 30 and 90 minutes, stop immediately on unexpected usage and start cleanup before the deadline. An alert cannot cap AWS charges. No budget or paid service has been created.
+**If cloud work is reconsidered**, refresh prices first and obtain separate approval for a specific account, profile, region, approved digest, deployment window, named teardown operator and maximum budget. Prefer one profile first. Suggest a two-hour timer and $2 per-profile review threshold. Confirm cost alerts before launch, check at 30 and 90 minutes, stop immediately on unexpected usage and start cleanup before the deadline. An alert cannot cap AWS charges. No budget or paid service has been created.

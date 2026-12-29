@@ -1,6 +1,6 @@
 # Release and recovery runbook
 
-Scope is a private synthetic smoke deployment proposal. See [inventory, spend and approval inputs](phase6.md). Nothing in this guide authorizes an AWS operation or registry write. Live Jira and ServiceNow paths remain off. Preserve all [Phase 4 limitations](phase4.md) and [Phase 5 identity and replay controls](phase5.md).
+Phase 6 is limited to zero-expenditure local demonstrations using synthetic data and standard hosted CI. Genuine AWS deployment and RDS recovery are deferred and unverified. See [inventory, spend and approval inputs](phase6.md). Nothing in this guide authorizes an AWS operation or registry write. Live Jira and ServiceNow paths remain off. Preserve all [Phase 4 limitations](phase4.md) and [Phase 5 identity and replay controls](phase5.md).
 
 ## Local and CI checks
 
@@ -8,7 +8,27 @@ Scope is a private synthetic smoke deployment proposal. See [inventory, spend an
 2. Run `bash scripts/release.sh` on an isolated Docker builder. It pins BuildKit, uv and Python, uses hash-checked frozen dependencies, a checksum-pinned AWS CA bundle, the Git commit timestamp and a restricted build context. It compares two clean Linux builds before loading the runtime smoke test. The local Compose test image remains separate. If a CA or tool digest changes, stop and review the new upstream bytes before repinning. Do not disable verification.
 3. Follow [the foundation workflow](../.github/workflows/ci.yml) on a clean disposable database. It checks a fresh installation, prior schema upgrades, downgrade guards, role boundaries, runtime recovery, browser tests, recording A1 and simulated B1. The extra migration exercise uses an isolated database with pgvector preinstalled and a non-superuser effective migration role. Each queue function ownership transfer needs CREATE on the bridge schema just for that transaction. It is revoked before commit. The recovery script uses a temporary custom-format dump inside the database container, restores into another database on the same cluster, compares audit counts, receipts and operation identity, verifies role denial and rolls back an interrupted change. It never uploads a dump. This assumes the same cluster roles and extension binaries. No RDS recovery time or cross-account restore guarantee follows.
 
+## Local release lifecycle
+
+Use a disposable Linux AMD64 host with Docker, Git history, Python 3 and OpenSSL. The release job uses no cloud or registry write credentials. The build downloads pinned public inputs. Once the images are present, the database and application containers run only on a new internal Docker network with no host ports. To repeat the job from a clean repository root, run the release build from step 2 and then the following commands.
+
+```bash
+set -euo pipefail
+previous=ee7c4dd930fa6fca4d016e337c10bc27d91acfec
+git archive "$previous" | docker build -t deploybridge-drill:previous --build-arg REVISION="$previous" -f Dockerfile.release -
+docker pull pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+python scripts/release_drill.py "deploybridge-release:$(git rev-parse HEAD)" deploybridge-drill:previous
+```
+
+The drill verifies the prior source revision label and requires two distinct image IDs. It injects disposable login values, a local TLS trust fixture and isolated Docker DNS aliases for the hostname checks. It never changes the release entry point or weakens verify-full. A local PostgreSQL administrator creates the roles, preinstalls vector, seeds synthetic identities and handles the backup. Migrations and application processes authenticate separately as restricted logins. The local admin also inserts the synthetic regional pin. This does not demonstrate RDS administrative permissions.
+
+The shared test processes one synthetic incident. It replays the event after service replacement, a custom-format dump restored into a newly created database on the same cluster, and a rejected wrong-profile deployment followed by rollback to the pinned previous image. Each replay must return the original receipt and a single completed job. The dedicated test requires HTTP 503 before pinning, successful readiness after pinning, a TLS maintenance connection and denial of assignment authority. No external dispatch runs. The rollback uses a prior source build, not a historical registry artifact.
+
+The temporary network, containers, anonymous database volumes and test key files are scoped to the drill and cleaned up on exit. Use only a trusted disposable host since Docker administrators can inspect temporary inputs. If interrupted, inventory resources for the drill's unique network and remove only those belonging to the drill. Keep build output local. No backup, credentials or image archive is uploaded.
+
 ## Delivery controls
+
+The [GitHub Packages billing policy](https://docs.github.com/en/billing/concepts/product-billing/github-packages) currently lists Container registry storage and bandwidth as free. [Standard hosted runners for public repositories](https://docs.github.com/en/billing/concepts/product-billing/github-actions) are free. Recheck the repository visibility and billing terms immediately before any publication. If either condition changes, stop. No publication is approved. An explicit owner decision must identify the final main SHA, package, visibility and version. The dispatch checkbox records the operator's confirmation and cannot independently prove human approval.
 
 The [publisher](../.github/workflows/publish.yml) is manual, main-only and requires the exact approved SHA and successful foundations and infrastructure push runs. Before first use confirm package ownership, visibility, retention and free storage with the owner. Limit workflow dispatch to release maintainers and protect main and workflow edits. Only the publisher can request package write access. It refuses a known existing commit tag, builds again, pushes to ghcr.io/jayabir/deploybridge and verifies a digest pull. Record the registry digest, SHA, CI run and previous known-good task revision in the release record. GitHub tags can be changed by other authorized writers. Use only the manifest digest as the immutable identifier. See [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
 

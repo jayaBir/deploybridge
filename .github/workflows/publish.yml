@@ -6,6 +6,11 @@ on:
         description: Owner-approved tested main SHA
         required: true
         type: string
+      owner_authorized_free_publication:
+        description: Separate owner approval for this exact SHA and current free GHCR terms confirmed
+        required: true
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -13,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deliver:
-    if: github.repository == 'jayaBir/deploybridge' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha
+    if: github.repository == 'jayaBir/deploybridge' && github.event.repository.private == false && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha && inputs.owner_authorized_free_publication
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

@@ -31,4 +31,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: bash scripts/release.sh
+      - name: Deliver by image ID, restore the database and roll back locally
+        run: |
+          set -euo pipefail
+          previous=ee7c4dd930fa6fca4d016e337c10bc27d91acfec
+          git archive "$previous" | docker build -t deploybridge-drill:previous --build-arg REVISION="$previous" -f Dockerfile.release -
+          docker pull pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+          python scripts/release_drill.py "deploybridge-release:$GITHUB_SHA" deploybridge-drill:previous
