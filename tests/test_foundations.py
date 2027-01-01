@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from deploybridge.api import app
+from deploybridge.cloud import check_login
 from deploybridge.config import engine
 from deploybridge.worker import claim, transition
 
@@ -18,6 +19,16 @@ def clean():
     with engine("MIGRATION_URL").begin() as db:
         assert db.scalar(text("select current_database()")) == "bridge_test"
         db.execute(text("truncate bridge.incidents cascade"))
+
+
+def test_release_login_rejects_admin_and_incorrect_role():
+    with engine("MIGRATION_URL").connect() as db:
+        with pytest.raises(RuntimeError, match="Restricted database login"):
+            check_login(db, db.scalar(text("select session_user")))
+    with engine("API_URL").connect() as db:
+        check_login(db, "db_api")
+        with pytest.raises(RuntimeError, match="Restricted database login"):
+            check_login(db, "db_worker")
 
 
 def headers(who="A_SOURCE"):

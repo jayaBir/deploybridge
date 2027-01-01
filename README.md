@@ -1,5 +1,7 @@
 # DeployBridge
 
+**Phase 6 is under review for a zero-expenditure demonstration.** Follow the [local release and recovery drill](docs/phase6-runbook.md) and [acceptance criteria](docs/acceptance-criteria.md#phase-6-zero-expenditure-review). Terraform uses mock plans. GHCR publication needs separate approval. Genuine AWS deployment and RDS recovery are deferred and unverified.
+
 **Phase 5 accepted for the portfolio demonstration.** The [Alder Quay operator guide](docs/phase5.md) covers regional onboarding, the duty desk, two-person approval and a simulated ServiceNow assignment. Both Phase 5 demonstrations run offline. Live dispatch remains disabled. See the [acceptance record and limitations](docs/acceptance-criteria.md#phase-5-portfolio-acceptance).
 
 **Phase 4 accepted for a single-operator portfolio demonstration.** A signed synthetic checkout alert delivered twice produced one investigation. Deterministic fixtures generated the proposal. After the owner approved it as duty lead, DeployBridge posted one genuine internal comment to a personal Jira Service Management Cloud sandbox. The owner saw it once as an agent and confirmed it was hidden from a customer who could open the request.

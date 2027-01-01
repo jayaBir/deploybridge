@@ -54,6 +54,7 @@ def upgrade():
       AND owner=nullif(current_setting('bridge.owner',true),'')::uuid
       AND epoch=nullif(current_setting('bridge.epoch',true),'')::bigint
       AND state='running' AND expires>clock_timestamp() $$;
+    GRANT CREATE ON SCHEMA bridge TO db_queue;
     ALTER FUNCTION bridge.claim_scope() OWNER TO db_queue;
     REVOKE ALL ON FUNCTION bridge.claim_scope() FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION bridge.claim_scope() TO db_worker;
@@ -64,6 +65,7 @@ def upgrade():
       LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,bridge AS $$
       SELECT * FROM incidents WHERE (tenant,id) IN (SELECT * FROM bridge.claim_scope()) $$;
     ALTER FUNCTION bridge.context() OWNER TO db_queue;
+    REVOKE CREATE ON SCHEMA bridge FROM db_queue;
     REVOKE ALL ON FUNCTION bridge.context() FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION bridge.context() TO db_worker;
     CREATE POLICY read_doc ON bridge.documents FOR SELECT TO db_api USING

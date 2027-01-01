@@ -1,8 +1,11 @@
+import os
 import time
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.engine import make_url
 
+from deploybridge.cloud import configure
 from deploybridge.evidence import chunks
 from deploybridge.intake import canonical
 from deploybridge.models import Event
@@ -15,6 +18,61 @@ from deploybridge.providers import (
     encode,
     generate,
 )
+
+
+@pytest.mark.parametrize(
+    "profile,region,command,role",
+    [
+        ("alder", "eu-west-1", "api", "db_api"),
+        ("alder", "eu-west-1", "retention", "db_dispatch"),
+        ("meadowline", "us-east-1", "worker", "db_worker"),
+        ("meadowline", "us-east-1", "migrate", "bridge_migrator"),
+    ],
+)
+def test_cloud_role(monkeypatch, profile, region, command, role):
+    for key in (
+        "APP_ENV",
+        "ALDER_ONLY",
+        "INVESTIGATION_MODE",
+        "API_URL",
+        "WORKER_URL",
+        "MIGRATION_URL",
+        "DISPATCH_URL",
+    ):
+        monkeypatch.setenv(key, "unused")
+    monkeypatch.setenv("PROFILE", profile)
+    monkeypatch.setenv("DB_HOST", f"db6-{profile}.example.{region}.rds.amazonaws.com")
+    monkeypatch.setenv("AWS_REGION", region)
+    monkeypatch.setenv("DB_PASSWORD", "synthetic:/@")
+    url = make_url(os.environ[configure(command)])
+    assert (
+        url.username == role
+        and url.query["sslmode"] == "verify-full"
+        and "DB_PASSWORD" not in os.environ
+    )
+    assert os.environ["ALDER_ONLY"] == ("1" if profile == "alder" else "0")
+    assert (
+        os.environ["APP_ENV"] == "production"
+        and os.environ["INVESTIGATION_MODE"] == "simulation"
+    )
+
+
+@pytest.mark.parametrize(
+    "command,region,host",
+    [
+        ("worker", "eu-west-1", "db6-alder.example.eu-west-1.rds.amazonaws.com"),
+        ("api", "us-east-1", "db6-alder.example.eu-west-1.rds.amazonaws.com"),
+        ("api", "eu-west-1", "db6-alder.example.eu-west-1.rds.amazonaws.com.invalid"),
+        ("dispatch", "eu-west-1", "db6-alder.example.eu-west-1.rds.amazonaws.com"),
+    ],
+)
+def test_cloud_denied(monkeypatch, command, region, host):
+    monkeypatch.setenv("PROFILE", "alder")
+    monkeypatch.setenv("DB_HOST", host)
+    monkeypatch.setenv("AWS_REGION", region)
+    monkeypatch.setenv("DB_PASSWORD", "synthetic")
+    with pytest.raises(RuntimeError, match="Invalid regional runtime"):
+        configure(command)
 
 
 def test_canonical_instant():

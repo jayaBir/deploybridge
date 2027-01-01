@@ -47,7 +47,10 @@ GRANT SELECT,UPDATE ON jobs TO db_queue;
 GRANT INSERT ON audit TO db_queue;
 CREATE POLICY scheduler_jobs ON jobs TO db_queue USING(true) WITH CHECK(true);
 CREATE POLICY scheduler_audit ON audit FOR INSERT TO db_queue WITH CHECK(true);
+-- PostgreSQL checks the target owner's CREATE privilege for non-superuser transfers.
+GRANT CREATE ON SCHEMA bridge TO db_queue;
 ALTER FUNCTION job_event(jobs,text) OWNER TO db_queue;
 ALTER FUNCTION claim(uuid) OWNER TO db_queue;
 ALTER FUNCTION transition(uuid,uuid,uuid,bigint,text) OWNER TO db_queue;
+REVOKE CREATE ON SCHEMA bridge FROM db_queue;
 RESET search_path;
